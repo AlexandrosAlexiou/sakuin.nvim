@@ -21,7 +21,9 @@ local function search_preflight()
 		return false
 	end
 	if not require("sakuin.ffi").is_loaded() then
-		vim.notify("[sakuin] No index found. Run :SakuinBuild first.", vim.log.levels.WARN)
+		local err = require("sakuin").init_error
+		local msg = err and (err .. ". Run :SakuinSync to retry.") or "No index found. Run :SakuinBuild first."
+		vim.notify("[sakuin] " .. msg, vim.log.levels.WARN)
 		return false
 	end
 	return true

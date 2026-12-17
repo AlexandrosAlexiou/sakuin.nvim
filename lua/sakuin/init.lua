@@ -1,5 +1,12 @@
 local M = {}
 
+--- Why the engine did not start, for the search preflight. Automatic starts
+--- (startup, :cd) do not notify: a second Neovim in the same project, such as
+--- the editor git opens for a commit message, cannot take the index lock and
+--- should not be greeted with an error.
+---@type string|nil
+M.init_error = nil
+
 local function start_watcher_if_enabled(ffi_mod, config)
 	if config.watch then vim.schedule(function() ffi_mod.start_watcher() end) end
 end
@@ -66,7 +73,8 @@ end
 
 ---@param config table
 ---@param on_ready fun(ffi_mod: table|nil)
-local function init_engine_async(config, on_ready)
+---@param quiet? boolean keep an init failure in M.init_error instead of notifying
+local function init_engine_async(config, on_ready, quiet)
 	local ffi_mod = require("sakuin.ffi")
 
 	if ffi_mod.is_loaded() then
@@ -100,8 +108,9 @@ local function init_engine_async(config, on_ready)
 		local root = vim.fn.getcwd()
 		local index_dir = require("sakuin.paths").index_dir(root)
 		local init_ok, init_err = ffi_mod.init(root, index_dir, build_rust_config(config))
+		M.init_error = not init_ok and (init_err or "unknown error") or nil
 		if not init_ok then
-			vim.notify("[sakuin] Failed to initialize: " .. (init_err or "unknown error"), vim.log.levels.ERROR)
+			if not quiet then vim.notify("[sakuin] Failed to initialize: " .. M.init_error, vim.log.levels.ERROR) end
 			on_ready(nil)
 			return
 		end
@@ -128,10 +137,8 @@ local function reinit_engine(config)
 	end
 
 	local ok, reinit_err = ffi_mod.reinit(root, index_dir, build_rust_config(config))
-	if not ok then
-		vim.notify("[sakuin] Failed to reinitialize: " .. (reinit_err or "unknown error"), vim.log.levels.ERROR)
-		return
-	end
+	M.init_error = not ok and (reinit_err or "unknown error") or nil
+	if not ok then return end
 
 	run_startup_sync(ffi_mod, config)
 end
@@ -139,13 +146,14 @@ end
 -- Skips if the project has no index yet (user must :SakuinBuild first).
 ---@param config table
 local function deferred_startup(config)
+	M.init_error = nil
 	local index_dir = require("sakuin.paths").index_dir(vim.fn.getcwd())
 	if vim.fn.isdirectory(index_dir) == 0 then return end
 
 	init_engine_async(config, function(ffi_mod)
 		if not ffi_mod then return end
 		run_startup_sync(ffi_mod, config)
-	end)
+	end, true)
 end
 
 ---@class sakuin.Config.Search
