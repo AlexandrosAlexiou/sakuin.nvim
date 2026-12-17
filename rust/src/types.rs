@@ -47,10 +47,12 @@ impl Default for SakuinConfig {
     fn default() -> Self {
         Self {
             max_file_size: 1_048_576,
+            // Keep in step with the defaults in lua/sakuin/config.lua.
             ignore_patterns: vec![
                 "node_modules".into(),
                 "target".into(),
                 "dist".into(),
+                "build".into(),
                 "*.min.js".into(),
                 "*.map".into(),
                 "package-lock.json".into(),
