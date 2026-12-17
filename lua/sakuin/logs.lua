@@ -5,6 +5,7 @@ local M = {}
 
 local log_bufnr = nil ---@type number|nil
 local refresh_timer = nil ---@type uv.uv_timer_t|nil
+local rendered_size = nil ---@type integer|nil log size at the last render
 local ns_id = vim.api.nvim_create_namespace("sakuin-logs")
 
 local REFRESH_MS = 1000
@@ -66,6 +67,12 @@ local function refresh()
 		M.close()
 		return
 	end
+
+	-- The log is append-only, so the same size means nothing new to render.
+	local stat = vim.uv.fs_stat(log_file_path())
+	local size = stat and stat.size or -1
+	if size == rendered_size then return end
+	rendered_size = size
 
 	local should_scroll = {}
 	for _, win in ipairs(vim.api.nvim_list_wins()) do
@@ -136,6 +143,7 @@ function M.open(opts)
 	end
 
 	log_bufnr = vim.api.nvim_create_buf(false, true)
+	rendered_size = nil
 	vim.api.nvim_set_option_value("buftype", "nofile", { buf = log_bufnr })
 	vim.api.nvim_set_option_value("bufhidden", "wipe", { buf = log_bufnr })
 	vim.api.nvim_set_option_value("swapfile", false, { buf = log_bufnr })

@@ -6,7 +6,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
@@ -96,6 +96,17 @@ fn format_timestamp(secs: i64, ms: u32) -> String {
 
 static LOGGER: SakuinLogger = SakuinLogger;
 
+/// Nothing else trims the log, so start over once it has grown past this.
+const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+
+fn open_log(path: &Path) -> std::io::Result<File> {
+    let file = OpenOptions::new().create(true).append(true).open(path)?;
+    if file.metadata()?.len() > MAX_LOG_BYTES {
+        file.set_len(0)?;
+    }
+    Ok(file)
+}
+
 /// Initialize the file logger. Safe to call multiple times — only the first
 /// call sets the global logger. Subsequent calls update the level and reopen
 /// the file if the path changed.
@@ -107,11 +118,7 @@ pub fn init(log_path: &str, level: log::LevelFilter) -> Result<(), String> {
             .map_err(|e| format!("Failed to create log directory {:?}: {}", parent, e))?;
     }
 
-    let file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .map_err(|e| format!("Failed to open log file {:?}: {}", path, e))?;
+    let file = open_log(&path).map_err(|e| format!("Failed to open log file {:?}: {}", path, e))?;
 
     *LOG_FILE.lock() = Some(file);
     *LOG_PATH.lock() = Some(path);
@@ -152,5 +159,27 @@ pub fn clear() {
                 *LOG_FILE.lock() = Some(new_file);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_log_starts_over_past_the_size_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let (small, big) = (dir.path().join("small.log"), dir.path().join("big.log"));
+        std::fs::write(&small, "kept\n").unwrap();
+        File::create(&big)
+            .unwrap()
+            .set_len(MAX_LOG_BYTES + 1)
+            .unwrap();
+
+        open_log(&small).unwrap().write_all(b"more\n").unwrap();
+        open_log(&big).unwrap().write_all(b"fresh\n").unwrap();
+
+        assert_eq!(std::fs::read_to_string(&small).unwrap(), "kept\nmore\n");
+        assert_eq!(std::fs::read_to_string(&big).unwrap(), "fresh\n");
     }
 }
