@@ -5,7 +5,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -114,21 +114,22 @@ jobs:
         if: contains(matrix.os, 'ubuntu')
         working-directory: rust
         run: |
-          cargo install cross --git https://github.com/cross-rs/cross
-          cross build --release --lib --target ${{ matrix.target }} ${{ matrix.build_std && '-Z build-std' || '' }}
+          # Pinned: an unpinned install builds whatever cross's main branch is that day.
+          cargo install cross --locked --git https://github.com/cross-rs/cross --rev 17db83221de3a263e30ffadd82f8f87ba80fd25b
+          cross build --release --lib --locked --target ${{ matrix.target }} ${{ matrix.build_std && '-Z build-std' || '' }}
 
       - name: Build (native — macOS)
         if: contains(matrix.os, 'macos')
         working-directory: rust
         env:
           MACOSX_DEPLOYMENT_TARGET: "13"
-        run: cargo build --release --lib --target ${{ matrix.target }}
+        run: cargo build --release --lib --locked --target ${{ matrix.target }}
 
       - name: Build (native — Windows)
         if: contains(matrix.os, 'windows')
         working-directory: rust
         shell: bash
-        run: cargo build --release --lib --target ${{ matrix.target }}
+        run: cargo build --release --lib --locked --target ${{ matrix.target }}
 
       - name: Stage artifact
         shell: bash
@@ -192,8 +193,9 @@ jobs:
             sudo pkg_add -I rust
             rustc -vV
             cd rust
-            # pkg_add ships rustc 1.90; prefer deps that fit rust-version over the newest
-            CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo build --release --lib
+            # pkg_add ships rustc 1.90; Cargo.lock is resolved against rust-version
+            # (see rust/.cargo/config.toml), so the pinned deps fit it.
+            cargo build --release --lib --locked
 
       - name: Stage artifact
         run: |
@@ -212,6 +214,8 @@ jobs:
     name: Create Release
     needs: [build, build-openbsd]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:

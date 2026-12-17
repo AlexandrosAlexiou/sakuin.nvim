@@ -33,11 +33,11 @@ jobs:
 
       - name: cargo test
         if: matrix.check == 'test'
-        run: cargo test --manifest-path rust/Cargo.toml -- --test-threads=1
+        run: cargo test --locked --manifest-path rust/Cargo.toml -- --test-threads=1
 
       - name: cargo clippy
         if: matrix.check == 'clippy'
-        run: cargo clippy --manifest-path rust/Cargo.toml --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets --all-features -- -D warnings
 
       - name: cargo fmt
         if: matrix.check == 'fmt'

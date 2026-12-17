@@ -50,7 +50,9 @@ local function build_impl(run)
 		if latest then vim.schedule(function() vim.api.nvim_echo({ { "[sakuin] " .. latest, "MoreMsg" } }, false, {}) end) end
 	end
 
-	local result = run({ "cargo", "build", "--manifest-path", rust_dir .. "/Cargo.toml", "--release", "--lib" }, {
+	local cargo_build =
+		{ "cargo", "build", "--manifest-path", rust_dir .. "/Cargo.toml", "--release", "--lib", "--locked" }
+	local result = run(cargo_build, {
 		text = true,
 		stdout = on_chunk,
 		stderr = on_chunk,

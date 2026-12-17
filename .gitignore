@@ -1,6 +1,5 @@
 # Rust
 rust/target/
-rust/Cargo.lock
 
 # Sakuin index
 .sakuin/

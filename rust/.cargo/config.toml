@@ -1,3 +1,9 @@
+# Cargo.lock is committed. When refreshing it (run `cargo update` in this
+# directory), keep to dependency versions that build with our rust-version
+# rather than the newest: the OpenBSD release build uses the packaged rustc.
+[resolver]
+incompatible-rust-versions = "fallback"
+
 # musl defaults to +crt-static, which is incompatible with cdylib —
 # cargo silently skips the .so output and the build appears to succeed
 # with no artifact. Force the dynamic CRT for musl targets so the
