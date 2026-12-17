@@ -8,6 +8,17 @@ local function make_run()
 	return function(cmd, opts) return coroutine.yield(cmd, opts) end
 end
 
+--- vim.system throws when the program does not exist. Hand that back as a
+--- failed result, so a flow can fall through (no curl → build with cargo)
+--- instead of dying half-way.
+---@return vim.SystemObj? obj
+---@return vim.SystemCompleted? failed
+local function spawn(cmd, opts, on_exit)
+	local ok, obj = pcall(vim.system, cmd, opts or { text = true }, on_exit)
+	if ok then return obj end
+	return nil, { code = 127, signal = 0, stdout = "", stderr = tostring(obj) }
+end
+
 --- Blocking driver.
 ---@param impl fun(run: function, ...): boolean, string?
 ---@return boolean ok
@@ -16,7 +27,8 @@ function M.drive_sync(impl, ...)
 	local co = coroutine.create(impl)
 	local ok, a, b = coroutine.resume(co, make_run(), ...)
 	while ok and coroutine.status(co) ~= "dead" do
-		ok, a, b = coroutine.resume(co, vim.system(a, b or { text = true }):wait())
+		local obj, failed = spawn(a, b)
+		ok, a, b = coroutine.resume(co, failed or obj:wait())
 	end
 	if not ok then return false, a end
 	return a, b
@@ -31,7 +43,9 @@ function M.drive_async(impl, on_done, ...)
 		local ok, a, b = coroutine.resume(co, ...)
 		if not ok then return on_done(false, a) end
 		if coroutine.status(co) == "dead" then return on_done(a, b) end
-		vim.system(a, b or { text = true }, vim.schedule_wrap(function(result) step(result) end))
+		local resume = vim.schedule_wrap(function(result) step(result) end)
+		local _, failed = spawn(a, b, resume)
+		if failed then resume(failed) end
 	end
 	step(make_run(), ...)
 end
