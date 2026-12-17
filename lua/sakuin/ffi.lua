@@ -16,7 +16,6 @@ ffi.cdef([[
     const char* snippet;
     uint32_t    line;
     uint32_t    col;
-    float       score;
     uint32_t*   matches;
     uint32_t    matches_len;
   } SakuinSearchResult;
@@ -24,7 +23,6 @@ ffi.cdef([[
   typedef struct {
     uint8_t     msg_type;
     uint64_t    generation;
-    uint64_t    total;
     SakuinSearchResult* results;
     uint32_t    results_len;
     const char* error;
@@ -32,10 +30,8 @@ ffi.cdef([[
 
   typedef struct {
     uint8_t     status;
-    uint64_t    total;
     uint64_t    done;
     const char* error;
-    const char* message;
   } SakuinIndexingEvent;
 
   typedef struct {
@@ -96,7 +92,7 @@ end
 
 -- Per-generation search callbacks. Dispatcher routes messages by generation and
 -- unregisters on terminal events so stale coroutines unwind and are collected.
----@type table<number, fun(msg_type: string, results: table|nil, error: string|nil, total: number|nil)>
+---@type table<number, fun(msg_type: string, results: table|nil, error: string|nil)>
 local search_callbacks = {}
 
 ---@type fun(event: table)|nil
@@ -130,7 +126,6 @@ end
 ---@field generation number
 ---@field results table|nil
 ---@field error string|nil
----@field total number|nil
 
 --- Convert a CSearchMessage pointer to a Lua table and free it.
 ---@return SakuinSearchMsg
@@ -156,16 +151,13 @@ local function decode_search_message(ptr)
 				snippet = safe_str(r.snippet),
 				line = tonumber(r.line),
 				col = tonumber(r.col),
-				score = tonumber(r.score),
 			}
 		end
-		local total = tonumber(ptr.total)
 		get_lib().sakuin_free_search_message(ptr)
-		return { msg_type = "batch", generation = generation, results = results, total = total }
+		return { msg_type = "batch", generation = generation, results = results }
 	elseif msg_type == 1 then -- Done
-		local total = tonumber(ptr.total)
 		get_lib().sakuin_free_search_message(ptr)
-		return { msg_type = "done", generation = generation, total = total }
+		return { msg_type = "done", generation = generation }
 	else -- Error
 		local err = ptr.error ~= nil and ffi.string(ptr.error) or "unknown error"
 		get_lib().sakuin_free_search_message(ptr)
@@ -175,23 +167,11 @@ end
 
 --- Convert a CIndexingEvent pointer to a Lua table and free it.
 local function decode_indexing_event(ptr)
-	local status_code = tonumber(ptr.status)
-	local status
-	if status_code == 0 then
-		status = "done"
-	elseif status_code == 1 then
-		status = "error"
-	else
-		status = "progress"
-	end
-
 	local event = {
-		status = status,
-		total = tonumber(ptr.total),
+		status = tonumber(ptr.status) == 0 and "done" or "error",
 		done = tonumber(ptr.done),
 	}
 	if ptr.error ~= nil then event.error = ffi.string(ptr.error) end
-	if ptr.message ~= nil then event.message = ffi.string(ptr.message) end
 
 	get_lib().sakuin_free_indexing_event(ptr)
 	return event
@@ -204,13 +184,13 @@ local function dispatch_search_msg(msg)
 	local callback = search_callbacks[msg.generation]
 	if not callback then return end
 	if msg.msg_type == "batch" then
-		callback("batch", msg.results, nil, msg.total)
+		callback("batch", msg.results)
 	elseif msg.msg_type == "done" then
 		search_callbacks[msg.generation] = nil
-		callback("done", nil, nil, msg.total)
+		callback("done")
 	elseif msg.msg_type == "error" then
 		search_callbacks[msg.generation] = nil
-		callback("error", nil, msg.error, nil)
+		callback("error", nil, msg.error)
 	end
 end
 
@@ -336,18 +316,18 @@ function M.stop_watcher()
 end
 
 -- Callbacks fire on the main Neovim thread (via uv_async + vim.schedule).
--- Indexing event shape: { status="done"|"error", total, done, error? }.
+-- Indexing event shape: { status="done"|"error", done, error? }.
 ---@param callback fun(event: table)|nil
 function M.set_indexing_callback(callback) lua_indexing_callback = callback end
 
--- Search callback args: (msg_type, results_or_nil, error_or_nil, total_or_nil).
--- "batch": results = matches, total = cumulative count so far.
--- "done":  results = nil,     total = final count.
--- "error": error  = message.
+-- Search callback args: (msg_type, results_or_nil, error_or_nil).
+-- "batch": results = matches.
+-- "done":  no arguments.
+-- "error": error = message.
 -- Dispatcher auto-unregisters on done/error; callers may unregister early
 -- (e.g. picker close before any terminal event arrives).
 ---@param generation number
----@param callback fun(msg_type: string, results: table|nil, error: string|nil, total: number|nil)
+---@param callback fun(msg_type: string, results: table|nil, error: string|nil)
 function M.register_search_callback(generation, callback) search_callbacks[generation] = callback end
 
 ---@param generation number

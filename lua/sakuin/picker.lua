@@ -28,7 +28,6 @@ function M.sakuin(opts)
 				file = r.path,
 				pos = { r.line, r.col - 1 }, -- snacks columns are 0-based
 				line = r.snippet,
-				score_offset = r.score,
 				positions = file_pos,
 				_match_pos = snippet_pos,
 			})
@@ -132,7 +131,8 @@ function M.sakuin(opts)
 		preview = "file",
 		live = true,
 		supports_live = true,
-		-- Tantivy ranks results; disable snacks' fuzzy matcher.
+		-- Rows are exact matches already and stay in arrival order; disable
+		-- snacks' fuzzy matcher and sorting.
 		matcher = { fuzzy = false, sort_empty = false, smartcase = false, ignorecase = false },
 		sort = { fields = { "idx" } },
 		show_empty = true,

@@ -18,10 +18,9 @@ use crate::types::SearchResult;
 
 pub struct IndexingEvent {
     pub status: &'static str,
-    pub total: u64,
+    /// Files added, updated or removed by the job.
     pub done: u64,
     pub error: Option<String>,
-    pub message: Option<String>,
 }
 
 static INDEXING_EVENT: OnceLock<Mutex<Option<IndexingEvent>>> = OnceLock::new();
@@ -43,11 +42,9 @@ pub enum SearchResultMessage {
     Batch {
         generation: u64,
         results: Vec<SearchResult>,
-        total_so_far: u64,
     },
     Done {
         generation: u64,
-        total: u64,
     },
     Error {
         generation: u64,

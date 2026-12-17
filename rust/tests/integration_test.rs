@@ -792,8 +792,9 @@ fn test_init_with_invalid_config_json() {
 // sakuin_build_index_async + sakuin_indexing_take_event
 // ============================================================================
 
-/// Poll until an indexing event with status "done" arrives, or panic on timeout.
-fn wait_for_indexing_done(timeout: std::time::Duration) -> (u64, u64) {
+/// Poll until the indexing "done" event arrives and return its file count, or
+/// panic on timeout.
+fn wait_for_indexing_done(timeout: std::time::Duration) -> u64 {
     let deadline = std::time::Instant::now() + timeout;
     loop {
         assert!(
@@ -810,7 +811,6 @@ fn wait_for_indexing_done(timeout: std::time::Duration) -> (u64, u64) {
         }
 
         let event = unsafe { &*event_ptr };
-        let total = event.total;
         let done = event.done;
         let status = event.status;
         let has_error = !event.error.is_null();
@@ -825,9 +825,8 @@ fn wait_for_indexing_done(timeout: std::time::Duration) -> (u64, u64) {
         sakuin::sakuin_free_indexing_event(event_ptr);
 
         match status {
-            sakuin::ffi::CIndexingStatus::Done => return (total, done),
+            sakuin::ffi::CIndexingStatus::Done => return done,
             sakuin::ffi::CIndexingStatus::Error => panic!("Async indexing error: {}", error_msg),
-            _ => {} // progress — keep polling
         }
     }
 }
@@ -850,7 +849,7 @@ fn test_async_build_index() {
         .into_result()
         .expect("sakuin_build_index_async should succeed");
 
-    let (_total, done) = wait_for_indexing_done(std::time::Duration::from_secs(10));
+    let done = wait_for_indexing_done(std::time::Duration::from_secs(10));
     assert!(
         done >= 3,
         "Expected at least 3 files indexed in done event, got: {}",
@@ -958,7 +957,7 @@ fn test_async_update_index() {
         .into_result()
         .expect("sakuin_update_index_async should succeed");
 
-    let _event = wait_for_indexing_done(std::time::Duration::from_secs(10));
+    wait_for_indexing_done(std::time::Duration::from_secs(10));
 
     // The new file should now be searchable.
     let results = sync_search("xyzzy");

@@ -59,25 +59,19 @@ mod ffi_exports {
     where
         F: FnOnce() -> Result<u64, String> + Send + 'static,
     {
-        use std::sync::atomic::Ordering;
         indexing::track_thread(std::thread::spawn(move || {
-            let prog = indexing::progress();
-            match f() {
-                Ok(done) => bridge::push_indexing_event(bridge::IndexingEvent {
+            bridge::push_indexing_event(match f() {
+                Ok(done) => bridge::IndexingEvent {
                     status: "done",
-                    total: prog.total.load(Ordering::Relaxed),
                     done,
                     error: None,
-                    message: None,
-                }),
-                Err(e) => bridge::push_indexing_event(bridge::IndexingEvent {
+                },
+                Err(e) => bridge::IndexingEvent {
                     status: "error",
-                    total: prog.total.load(Ordering::Relaxed),
-                    done: prog.done.load(Ordering::Relaxed),
+                    done: 0,
                     error: Some(e),
-                    message: None,
-                }),
-            }
+                },
+            });
         }));
     }
 
@@ -110,7 +104,6 @@ mod ffi_exports {
         unsafe {
             let ev = Box::from_raw(ptr);
             ffi::free_c_string(ev.error);
-            ffi::free_c_string(ev.message);
         }
     }
 

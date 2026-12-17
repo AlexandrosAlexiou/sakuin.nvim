@@ -35,7 +35,7 @@ assert(ffi_mod.init(
 local event
 ffi_mod.set_indexing_callback(function(e) event = e end)
 assert(ffi_mod.build_index_async())
-wait_for("the index build", function() return event ~= nil and event.status ~= "progress" end)
+wait_for("the index build", function() return event ~= nil end)
 assert(event.status == "done" and event.done == 1, vim.inspect(event))
 
 -- Stats

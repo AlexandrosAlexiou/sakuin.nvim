@@ -7,7 +7,7 @@
 //! can unwind.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
@@ -92,10 +92,7 @@ fn worker_loop(rx: std::sync::mpsc::Receiver<SearchRequest>, cancel_flag: Arc<At
         if !skipped_gens.is_empty() {
             let mut q = search_result_queue().lock();
             for gen in skipped_gens {
-                q.push_back(SearchResultMessage::Done {
-                    generation: gen,
-                    total: 0,
-                });
+                q.push_back(SearchResultMessage::Done { generation: gen });
             }
             drop(q);
             notify_main_thread();
@@ -106,8 +103,6 @@ fn worker_loop(rx: std::sync::mpsc::Receiver<SearchRequest>, cancel_flag: Arc<At
         let generation = latest.generation;
         let limit = latest.limit;
 
-        let total_so_far = Arc::new(AtomicU64::new(0));
-        let total_ref = total_so_far.clone();
         let cancel_ref = cancel_flag.clone();
 
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -120,14 +115,11 @@ fn worker_loop(rx: std::sync::mpsc::Receiver<SearchRequest>, cancel_flag: Arc<At
                 executor: &executor,
             };
             search::search_streaming(&params, limit, |batch| {
-                let cumulative =
-                    total_ref.fetch_add(batch.len() as u64, Ordering::Relaxed) + batch.len() as u64;
                 search_result_queue()
                     .lock()
                     .push_back(SearchResultMessage::Batch {
                         generation,
                         results: batch,
-                        total_so_far: cumulative,
                     });
                 notify_main_thread();
             })
@@ -137,12 +129,11 @@ fn worker_loop(rx: std::sync::mpsc::Receiver<SearchRequest>, cancel_flag: Arc<At
         // coroutine for this generation unwinds and is collected. Any stale
         // batches still in the queue will be filtered by the per-generation
         // dispatcher on the Lua side.
-        let total = total_so_far.load(Ordering::Relaxed);
         let terminal = if cancel_ref.load(Ordering::SeqCst) {
-            SearchResultMessage::Done { generation, total }
+            SearchResultMessage::Done { generation }
         } else {
             match result {
-                Ok(Ok(())) => SearchResultMessage::Done { generation, total },
+                Ok(Ok(())) => SearchResultMessage::Done { generation },
                 Ok(Err(e)) => SearchResultMessage::Error {
                     generation,
                     error: e,

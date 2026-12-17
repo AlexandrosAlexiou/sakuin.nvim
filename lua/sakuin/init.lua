@@ -47,7 +47,6 @@ local function watch_indexing(ffi_mod, label, mode, on_done)
 
 	ffi_mod.set_indexing_callback(function(event)
 		if finished then return end
-		if event.status == "progress" then return end
 
 		finished = true
 		ffi_mod.set_indexing_callback(nil)

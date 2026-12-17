@@ -1,9 +1,8 @@
-//! Index build/update jobs and their progress reporting.
+//! Index build/update jobs.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::OnceLock;
 use std::thread::JoinHandle;
 
 use parking_lot::{Mutex, RwLock};
@@ -11,7 +10,6 @@ use rayon::prelude::*;
 use tantivy::schema::Schema;
 use tantivy::{IndexReader, IndexWriter};
 
-use crate::bridge::{push_indexing_event, IndexingEvent};
 use crate::index;
 use crate::state::snapshot;
 use crate::walker;
@@ -25,23 +23,9 @@ pub(crate) fn io_parallelism() -> usize {
     (cores * 4).clamp(16, 64)
 }
 
-pub struct Progress {
-    pub total: AtomicU64,
-    pub done: AtomicU64,
-}
-
-static PROGRESS: OnceLock<Progress> = OnceLock::new();
-
 /// Set to true by shutdown() to ask any in-flight index build/update to stop
 /// and commit whatever progress it has made so far.
 static CANCEL_INDEXING: AtomicBool = AtomicBool::new(false);
-
-pub fn progress() -> &'static Progress {
-    PROGRESS.get_or_init(|| Progress {
-        total: AtomicU64::new(0),
-        done: AtomicU64::new(0),
-    })
-}
 
 static INDEXING_THREADS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
@@ -72,16 +56,6 @@ pub(crate) fn cancel_and_join() {
     CANCEL_INDEXING.store(false, Ordering::SeqCst);
 }
 
-fn emit_progress(total: u64, done: u64, message: Option<&str>) {
-    push_indexing_event(IndexingEvent {
-        total,
-        done,
-        status: "progress",
-        error: None,
-        message: message.map(String::from),
-    });
-}
-
 pub(crate) fn commit_and_reload(
     writer: &RwLock<IndexWriter>,
     reader: &IndexReader,
@@ -97,9 +71,9 @@ pub(crate) fn commit_and_reload(
 }
 
 /// Shared rayon indexing loop. Reads each file, adds the doc under a shared
-/// read lock (add_document only needs &self), emits a progress event every
-/// 100 files, and bails on CANCEL_INDEXING. `on_indexed(is_update)` is called
-/// for each success so callers can split add/update counters.
+/// read lock (add_document only needs &self), and bails on CANCEL_INDEXING.
+/// `on_indexed(is_update)` is called for each success so callers can split
+/// add/update counters.
 fn run_index_job<F>(
     project_root: &std::path::Path,
     schema: &Schema,
@@ -109,21 +83,9 @@ fn run_index_job<F>(
 ) where
     F: Fn(bool) + Sync,
 {
-    let prog = progress();
-    let done_counter = AtomicU64::new(0);
     // Dedicated oversubscribed pool: the work here is dominated by blocking
     // file reads, not CPU (see `io_parallelism`).
-    let job = || {
-        index_files(
-            project_root,
-            schema,
-            writer,
-            files,
-            &on_indexed,
-            prog,
-            &done_counter,
-        )
-    };
+    let job = || index_files(project_root, schema, writer, files, &on_indexed);
     match rayon::ThreadPoolBuilder::new()
         .num_threads(io_parallelism())
         .thread_name(|i| format!("sakuin-read-{i}"))
@@ -143,8 +105,6 @@ fn index_files<F>(
     writer: &RwLock<IndexWriter>,
     files: &[(PathBuf, u64, bool)],
     on_indexed: &F,
-    prog: &Progress,
-    done_counter: &AtomicU64,
 ) where
     F: Fn(bool) + Sync,
 {
@@ -153,11 +113,6 @@ fn index_files<F>(
         .for_each(|(file_path, modified, is_update)| {
             if is_cancelled() {
                 return;
-            }
-            let count = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
-            prog.done.store(count, Ordering::Relaxed);
-            if count.is_multiple_of(100) {
-                emit_progress(prog.total.load(Ordering::Relaxed), count, None);
             }
             match index::prepare_doc(project_root, file_path, *modified) {
                 Ok(None) => {}
@@ -173,18 +128,11 @@ fn index_files<F>(
         });
 }
 
-fn begin_indexing() {
-    let prog = progress();
-    prog.done.store(0, Ordering::SeqCst);
-    prog.total.store(0, Ordering::SeqCst);
-}
-
 /// Rayon tasks read files and call add_document directly. Adds only need
 /// &IndexWriter, so they proceed concurrently under the read lock; the write
 /// lock is taken only to commit.
 pub fn build_index() -> Result<u64, String> {
     let _job = INDEX_JOB.lock();
-    begin_indexing();
     let s = snapshot()?;
 
     let files = walker::walk_project(&s.project_root, &s.config);
@@ -192,9 +140,6 @@ pub fn build_index() -> Result<u64, String> {
     if is_cancelled() {
         return Ok(0);
     }
-    let total = files.len() as u64;
-    progress().total.store(total, Ordering::SeqCst);
-    emit_progress(total, 0, None);
 
     s.writer
         .read()
@@ -216,9 +161,6 @@ pub fn build_index() -> Result<u64, String> {
 
 pub fn update_index() -> Result<(u64, u64, u64), String> {
     let _job = INDEX_JOB.lock();
-    begin_indexing();
-    emit_progress(0, 0, Some("scanning files…"));
-
     let s = snapshot()?;
     let files_on_disk = walker::walk_project(&s.project_root, &s.config);
     // A cancelled walk stops early; the files it never reached are not deleted.
@@ -226,7 +168,6 @@ pub fn update_index() -> Result<(u64, u64, u64), String> {
         return Ok((0, 0, 0));
     }
 
-    emit_progress(0, 0, Some("checking index…"));
     let indexed_mtimes = index::all_indexed_mtimes(&s.reader, &s.schema);
 
     let disk_set: HashSet<String> = files_on_disk
@@ -256,10 +197,6 @@ pub fn update_index() -> Result<(u64, u64, u64), String> {
             }
         })
         .collect();
-
-    let total = files_to_index.len() as u64;
-    progress().total.store(total, Ordering::SeqCst);
-    emit_progress(total, 0, None);
 
     {
         let w = s.writer.read();

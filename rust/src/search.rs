@@ -111,12 +111,8 @@ where
                             line: 0,
                             col: 0,
                             snippet: String::new(),
-                            score: 0.0,
                             matches: Vec::new(),
                         });
-                    } else {
-                        let density = (results.len() as f32).log2().max(0.0) / 10.0;
-                        results.iter_mut().for_each(|r| r.score += density);
                     }
                     found.fetch_add(results.len(), Ordering::Relaxed);
                     let _ = tx.send(results);
@@ -226,12 +222,10 @@ fn line_hit(path: &str, line: u32, text: &str, found: &[(usize, usize)]) -> Sear
         Some(&(s, _)) => s as usize + lead,
         None => found.first().map_or(0, |&(s, _)| s),
     } + 1;
-    let matched: usize = found.iter().map(|(s, e)| e - s).sum();
     SearchResult {
         path: path.to_string(),
         line,
         col: col as u32,
-        score: (matched as f32 / snippet.len().max(1) as f32).min(1.0),
         snippet,
         matches,
     }
@@ -586,30 +580,6 @@ mod tests {
             results.is_empty(),
             "Expected 'foo::' to NOT match bare 'foo'"
         );
-    }
-
-    #[test]
-    fn test_exact_match_scores_highest() {
-        let (reader, schema, dir) = setup_test_index(&[(
-            "mixed.rs",
-            concat!(
-                "use std::ffi::CString;\n",
-                "ffi::CString\n",
-                "let x = some_very_long_thing(ffi::CString, other);\n",
-            ),
-        )]);
-
-        let results = do_search(&reader, &schema, dir.path(), "ffi::CString");
-        assert_eq!(results.len(), 3);
-        let best = results
-            .iter()
-            .max_by(|a, b| {
-                a.score
-                    .partial_cmp(&b.score)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .unwrap();
-        assert_eq!(best.snippet, "ffi::CString");
     }
 
     #[test]

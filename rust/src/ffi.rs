@@ -91,7 +91,6 @@ pub struct CSearchResult {
     pub snippet: *const c_char,
     pub line: u32,
     pub col: u32,
-    pub score: f32,
     /// Flat `[start, end)` byte pairs within `snippet`; `matches_len` counts u32s.
     pub matches: *mut u32,
     pub matches_len: u32,
@@ -113,7 +112,6 @@ pub enum CSearchMessageType {
 pub struct CSearchMessage {
     pub msg_type: CSearchMessageType,
     pub generation: u64,
-    pub total: u64,
     pub results: *mut CSearchResult,
     pub results_len: u32,
     pub error: *const c_char,
@@ -124,16 +122,13 @@ pub struct CSearchMessage {
 pub enum CIndexingStatus {
     Done = 0,
     Error = 1,
-    Progress = 2,
 }
 
 #[repr(C)]
 pub struct CIndexingEvent {
     pub status: CIndexingStatus,
-    pub total: u64,
     pub done: u64,
-    pub error: *const c_char,   // null if no error
-    pub message: *const c_char, // null if no message
+    pub error: *const c_char, // null if no error
 }
 
 #[repr(C)]
@@ -170,7 +165,6 @@ impl CSearchMessage {
             SearchResultMessage::Batch {
                 generation,
                 results,
-                total_so_far,
             } => {
                 let len = results.len() as u32;
                 let c_results: Vec<CSearchResult> = results
@@ -180,7 +174,6 @@ impl CSearchMessage {
                         snippet: str_to_c(&r.snippet),
                         line: r.line,
                         col: r.col,
-                        score: r.score,
                         matches_len: (r.matches.len() * 2) as u32,
                         matches: leak_u32s(
                             r.matches.into_iter().flat_map(|(s, e)| [s, e]).collect(),
@@ -198,16 +191,14 @@ impl CSearchMessage {
                 CSearchMessage {
                     msg_type: CSearchMessageType::Batch,
                     generation,
-                    total: total_so_far,
                     results: ptr,
                     results_len: len,
                     error: std::ptr::null(),
                 }
             }
-            SearchResultMessage::Done { generation, total } => CSearchMessage {
+            SearchResultMessage::Done { generation } => CSearchMessage {
                 msg_type: CSearchMessageType::Done,
                 generation,
-                total,
                 results: std::ptr::null_mut(),
                 results_len: 0,
                 error: std::ptr::null(),
@@ -215,7 +206,6 @@ impl CSearchMessage {
             SearchResultMessage::Error { generation, error } => CSearchMessage {
                 msg_type: CSearchMessageType::Error,
                 generation,
-                total: 0,
                 results: std::ptr::null_mut(),
                 results_len: 0,
                 error: str_to_c(&error),
@@ -227,16 +217,13 @@ impl CSearchMessage {
 impl CIndexingEvent {
     pub fn from_internal(ev: crate::bridge::IndexingEvent) -> Self {
         let status = match ev.status {
-            "done" => CIndexingStatus::Done,
             "error" => CIndexingStatus::Error,
-            _ => CIndexingStatus::Progress,
+            _ => CIndexingStatus::Done,
         };
         CIndexingEvent {
             status,
-            total: ev.total,
             done: ev.done,
             error: ev.error.map_or(std::ptr::null(), |e| str_to_c(&e)),
-            message: ev.message.map_or(std::ptr::null(), |m| str_to_c(&m)),
         }
     }
 }
