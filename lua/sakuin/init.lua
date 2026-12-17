@@ -55,6 +55,8 @@ end
 ---@param ffi_mod table
 ---@param config table
 local function run_startup_sync(ffi_mod, config)
+	-- setup() may run more than once; the sync already in flight covers this one.
+	if require("sakuin.progress").is_indexing then return end
 	if config.update_on_start and ffi_mod.update_index_async() then
 		watch_indexing(ffi_mod, "Syncing", "update", function() start_watcher_if_enabled(ffi_mod, config) end)
 	else

@@ -886,6 +886,27 @@ fn test_shutdown_during_async_build_is_quiet() {
     sakuin::sakuin_shutdown();
 }
 
+/// Two jobs that both see a file as missing from the index would both add it.
+#[test]
+#[serial]
+fn test_overlapping_updates_do_not_duplicate_docs() {
+    let project = TempDir::new().unwrap();
+    init_and_build(&project);
+    for i in 0..300 {
+        fs::write(project.path().join(format!("f{i}.txt")), "x\n").unwrap();
+    }
+
+    let jobs: Vec<_> = (0..2)
+        .map(|_| std::thread::spawn(|| sakuin::internal::update_index().unwrap()))
+        .collect();
+    for job in jobs {
+        job.join().unwrap();
+    }
+
+    assert_eq!(sakuin::internal::stats().unwrap().num_docs, 300);
+    sakuin::sakuin_shutdown();
+}
+
 /// A sync cancelled mid-walk has seen only part of the tree. It must not treat
 /// the files it never reached as deleted.
 #[test]

@@ -45,6 +45,11 @@ pub fn progress() -> &'static Progress {
 
 static INDEXING_THREADS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
+/// Held for a whole build, sync or watcher batch. Each of them deletes a path
+/// and then re-adds it, and a delete only reaches documents added before it,
+/// so two jobs at once would both add the same file.
+static INDEX_JOB: Mutex<()> = Mutex::new(());
+
 pub(crate) fn track_thread(handle: JoinHandle<()>) {
     let mut threads = INDEXING_THREADS.lock();
     threads.retain(|h| !h.is_finished());
@@ -178,6 +183,7 @@ fn begin_indexing() {
 /// &IndexWriter, so they proceed concurrently under the read lock; the write
 /// lock is taken only to commit.
 pub fn build_index() -> Result<u64, String> {
+    let _job = INDEX_JOB.lock();
     begin_indexing();
     let s = snapshot()?;
 
@@ -209,6 +215,7 @@ pub fn build_index() -> Result<u64, String> {
 }
 
 pub fn update_index() -> Result<(u64, u64, u64), String> {
+    let _job = INDEX_JOB.lock();
     begin_indexing();
     emit_progress(0, 0, Some("scanning files…"));
 
@@ -293,6 +300,7 @@ pub fn update_index() -> Result<(u64, u64, u64), String> {
 }
 
 pub fn batch_update_files(to_remove: &[PathBuf], to_reindex: &[PathBuf]) -> Result<(), String> {
+    let _job = INDEX_JOB.lock();
     // Snapshot, not the global lock: a branch switch can touch thousands of
     // files, and search_submit takes that lock on every keystroke.
     let s = snapshot()?;
