@@ -75,6 +75,10 @@ end
 ---@return boolean ok
 ---@return string? err
 local function install_impl(run, opts)
+	if jit.os == "Windows" then
+		return false, "Windows is not supported: Neovim does not export uv_async_send there (see the README)"
+	end
+
 	local download_script = plugin_root() .. "/scripts/download.lua"
 	if vim.fn.filereadable(download_script) == 0 then return false, "download script not found at " .. download_script end
 

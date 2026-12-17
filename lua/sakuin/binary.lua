@@ -19,26 +19,14 @@ local function plugin_root()
 end
 M.plugin_root = plugin_root
 
----@return string ext, string prefix
-local function lib_affixes()
-	local exts = { Windows = ".dll", OSX = ".dylib" }
-	local ext = exts[jit.os] or ".so"
-	local prefix = jit.os == "Windows" and "" or "lib"
-	return ext, prefix
-end
+local lib_ext = jit.os == "OSX" and ".dylib" or ".so"
 
 ---@return string
-function M.unversioned_name()
-	local ext, prefix = lib_affixes()
-	return prefix .. "sakuin" .. ext
-end
+function M.unversioned_name() return "libsakuin" .. lib_ext end
 
 ---@param version? string defaults to the current version
 ---@return string
-function M.versioned_name(version)
-	local ext, prefix = lib_affixes()
-	return prefix .. "sakuin_" .. (version or M.version) .. ext
-end
+function M.versioned_name(version) return "libsakuin_" .. (version or M.version) .. lib_ext end
 
 ---@return string
 function M.build_dir() return plugin_root() .. "/build" end
@@ -74,8 +62,7 @@ function M.is_current() return readable(M.versioned_path()) end
 function M.cleanup_stale()
 	if not readable(M.versioned_path()) then return end
 
-	local _, prefix = lib_affixes()
-	local lib_prefix = prefix .. "sakuin"
+	local lib_prefix = "libsakuin"
 	local keep = M.versioned_name()
 	local keep_sidecar = keep .. ".sha256"
 

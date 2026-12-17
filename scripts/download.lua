@@ -18,12 +18,10 @@ M.repo = "AlexandrosAlexiou/sakuin.nvim"
 M.version = "v" .. binary.version
 
 -- target triple → release artifact filename
--- Convention: `lib<name>-<triple>.{so,dylib}` on unix, `<name>-<triple>.dll` on Windows.
+-- Convention: `lib<name>-<triple>.{so,dylib}`. No Windows: see the README.
 M.artifacts = {
 	["aarch64-apple-darwin"] = "libsakuin-aarch64-apple-darwin.dylib",
 	["x86_64-apple-darwin"] = "libsakuin-x86_64-apple-darwin.dylib",
-	["aarch64-pc-windows-msvc"] = "sakuin-aarch64-pc-windows-msvc.dll",
-	["x86_64-pc-windows-msvc"] = "sakuin-x86_64-pc-windows-msvc.dll",
 	["aarch64-unknown-linux-gnu"] = "libsakuin-aarch64-unknown-linux-gnu.so",
 	["x86_64-unknown-linux-gnu"] = "libsakuin-x86_64-unknown-linux-gnu.so",
 	["aarch64-unknown-linux-musl"] = "libsakuin-aarch64-unknown-linux-musl.so",
@@ -95,9 +93,6 @@ function M.detect_triple()
 	if not arch then return nil end
 
 	if sys == "Darwin" then return arch .. "-apple-darwin" end
-	if sys == "Windows_NT" or sys:match("^MINGW") or sys:match("^MSYS") or sys:match("^CYGWIN") then
-		return arch .. "-pc-windows-msvc"
-	end
 	if sys == "Linux" then
 		if detect_android() and arch == "aarch64" then return "aarch64-linux-android" end
 		return arch .. "-unknown-linux-" .. detect_libc()
@@ -138,7 +133,6 @@ end
 ---@return string[]
 local function sha256_cmd(triple, path)
 	if triple:find("apple%-darwin") then return { "shasum", "-a", "256", path } end
-	if triple:find("windows") then return { "certutil", "-hashfile", path, "SHA256" } end
 	if triple:find("openbsd") then return { "sha256", path } end
 	-- linux (incl. android), freebsd
 	return { "sha256sum", path }
@@ -148,14 +142,6 @@ end
 ---@param stdout string
 ---@return string?
 local function parse_sha256_stdout(triple, stdout)
-	if triple:find("windows") then
-		-- certutil prints a header line, then hex (occasionally space-separated bytes), then a footer.
-		for line in stdout:gmatch("[^\r\n]+") do
-			local hex = line:gsub("%s", ""):lower()
-			if hex:match("^%x+$") and #hex == 64 then return hex end
-		end
-		return nil
-	end
 	if triple:find("openbsd") then
 		-- "SHA256 (file) = <hex>"
 		local hex = stdout:match("=%s*(%x+)")
@@ -251,11 +237,9 @@ function M.download_impl(run, version)
 		return false, "rename failed: " .. tostring(rn_err or "unknown")
 	end
 
-	if not triple:find("windows") then
-		run({ "chmod", "+x", dest })
-		-- Strip the macOS quarantine attribute so the kernel accepts the dylib.
-		if triple:find("apple%-darwin") then run({ "xattr", "-d", "com.apple.quarantine", dest }) end
-	end
+	run({ "chmod", "+x", dest })
+	-- Strip the macOS quarantine attribute so the kernel accepts the dylib.
+	if triple:find("apple%-darwin") then run({ "xattr", "-d", "com.apple.quarantine", dest }) end
 	return true
 end
 

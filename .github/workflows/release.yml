@@ -79,19 +79,6 @@ jobs:
               libname: libsakuin.dylib,
               artifact: libsakuin-x86_64-apple-darwin.dylib,
             }
-          # Windows MSVC
-          - {
-              os: windows-latest,
-              target: x86_64-pc-windows-msvc,
-              libname: sakuin.dll,
-              artifact: sakuin-x86_64-pc-windows-msvc.dll,
-            }
-          - {
-              os: windows-latest,
-              target: aarch64-pc-windows-msvc,
-              libname: sakuin.dll,
-              artifact: sakuin-aarch64-pc-windows-msvc.dll,
-            }
     steps:
       - uses: actions/checkout@v6
         with:
@@ -123,12 +110,6 @@ jobs:
         working-directory: rust
         env:
           MACOSX_DEPLOYMENT_TARGET: "13"
-        run: cargo build --release --lib --locked --target ${{ matrix.target }}
-
-      - name: Build (native — Windows)
-        if: contains(matrix.os, 'windows')
-        working-directory: rust
-        shell: bash
         run: cargo build --release --lib --locked --target ${{ matrix.target }}
 
       - name: Stage artifact

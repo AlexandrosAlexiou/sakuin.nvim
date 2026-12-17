@@ -10,7 +10,6 @@ BUILD_DIR="$PROJECT_ROOT/build"
 case "$(uname -s)" in
 Linux) LIB_NAME="libsakuin.so" ;;
 Darwin) LIB_NAME="libsakuin.dylib" ;;
-MINGW* | MSYS* | CYGWIN*) LIB_NAME="sakuin.dll" ;;
 *)
 	echo "Unsupported OS: $(uname -s)"
 	exit 1
