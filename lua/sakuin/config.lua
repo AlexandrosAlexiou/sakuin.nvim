@@ -36,7 +36,7 @@ M.defaults = {
 		-- 0 = unlimited. Stops search early once enough results exist.
 		limit = 10000,
 		-- Idle ms after the last keystroke before a search is submitted.
-		debounce = 150,
+		debounce = 50,
 	},
 
 	progress = {
