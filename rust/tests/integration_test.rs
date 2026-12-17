@@ -764,14 +764,18 @@ fn test_search_cancel() {
     // Give the worker time to process the cancellation.
     std::thread::sleep(std::time::Duration::from_millis(200));
 
-    // Draining the queue after cancel must not crash or produce invalid data.
+    // The cancel landed before the worker picked the request up, so nothing is
+    // delivered. A terminal Done still arrives, so the Lua side can unwind.
+    let mut messages = Vec::new();
     loop {
         let ptr = sakuin::sakuin_search_take_result();
         if ptr.is_null() {
             break;
         }
+        messages.push(unsafe { ((*ptr).generation, (*ptr).msg_type) });
         sakuin::sakuin_free_search_message(ptr);
     }
+    assert!(messages == [(99, sakuin::ffi::CSearchMessageType::Done)]);
 
     sakuin::sakuin_shutdown();
 }

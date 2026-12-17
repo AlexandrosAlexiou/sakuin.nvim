@@ -1,10 +1,10 @@
 //! Persistent background thread that runs searches and streams results to
 //! Neovim via [`crate::bridge`].
 //!
-//! A single long-lived thread owns the tantivy executor. New requests cancel
-//! any in-flight search via a shared cancel flag, and every superseded
-//! generation still gets a terminal Done so the Lua coroutine waiting on it
-//! can unwind.
+//! A single long-lived thread owns the tantivy executor. Each request carries
+//! its own cancel flag; submitting a new one cancels the one before it, and
+//! every superseded generation still gets a terminal Done so the Lua coroutine
+//! waiting on it can unwind.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,13 +26,15 @@ struct SearchRequest {
     schema: Schema,
     project_root: PathBuf,
     limit: usize,
+    cancel: Arc<AtomicBool>,
 }
 
 /// The persistent search worker state.
 struct SearchWorker {
     sender: std::sync::mpsc::Sender<SearchRequest>,
-    /// Cancel flag for the currently executing search. When a new request arrives,
-    /// the worker sets this to true so the old search exits early.
+    /// Cancel flag of the newest request, running or still queued. One flag
+    /// per request, so a cancel that arrives before the worker picks the
+    /// request up is not lost.
     cancel_flag: Arc<AtomicBool>,
     thread: std::thread::JoinHandle<()>,
 }
@@ -51,25 +53,21 @@ fn ensure_worker() {
     }
 
     let (tx, rx) = std::sync::mpsc::channel::<SearchRequest>();
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    let cancel_flag_clone = cancel_flag.clone();
 
     let thread = std::thread::Builder::new()
         .name("sakuin-search-worker".into())
-        .spawn(move || {
-            worker_loop(rx, cancel_flag_clone);
-        })
+        .spawn(move || worker_loop(rx))
         .expect("Failed to spawn search worker thread");
 
     *guard = Some(SearchWorker {
         sender: tx,
-        cancel_flag,
+        cancel_flag: Arc::new(AtomicBool::new(false)),
         thread,
     });
 }
 
 /// The main loop of the persistent search worker thread.
-fn worker_loop(rx: std::sync::mpsc::Receiver<SearchRequest>, cancel_flag: Arc<AtomicBool>) {
+fn worker_loop(rx: std::sync::mpsc::Receiver<SearchRequest>) {
     let executor = search_executor();
 
     loop {
@@ -98,12 +96,8 @@ fn worker_loop(rx: std::sync::mpsc::Receiver<SearchRequest>, cancel_flag: Arc<At
             notify_main_thread();
         }
 
-        cancel_flag.store(false, Ordering::SeqCst);
-
         let generation = latest.generation;
         let limit = latest.limit;
-
-        let cancel_ref = cancel_flag.clone();
 
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let params = search::SearchParams {
@@ -111,7 +105,7 @@ fn worker_loop(rx: std::sync::mpsc::Receiver<SearchRequest>, cancel_flag: Arc<At
                 schema: &latest.schema,
                 project_root: &latest.project_root,
                 query_str: &latest.query,
-                cancelled: &cancel_flag,
+                cancelled: &latest.cancel,
                 executor: &executor,
             };
             search::search_streaming(&params, limit, |batch| {
@@ -129,7 +123,7 @@ fn worker_loop(rx: std::sync::mpsc::Receiver<SearchRequest>, cancel_flag: Arc<At
         // coroutine for this generation unwinds and is collected. Any stale
         // batches still in the queue will be filtered by the per-generation
         // dispatcher on the Lua side.
-        let terminal = if cancel_ref.load(Ordering::SeqCst) {
+        let terminal = if latest.cancel.load(Ordering::SeqCst) {
             SearchResultMessage::Done { generation }
         } else {
             match result {
@@ -168,6 +162,7 @@ pub fn search_submit(query: &str, generation: u64, limit: usize) -> Result<(), S
     let worker = worker_guard.as_mut().ok_or("search worker not running")?;
 
     worker.cancel_flag.store(true, Ordering::SeqCst);
+    worker.cancel_flag = Arc::new(AtomicBool::new(false));
 
     let request = SearchRequest {
         query: query.to_string(),
@@ -176,6 +171,7 @@ pub fn search_submit(query: &str, generation: u64, limit: usize) -> Result<(), S
         schema,
         project_root,
         limit,
+        cancel: Arc::clone(&worker.cancel_flag),
     };
 
     worker
