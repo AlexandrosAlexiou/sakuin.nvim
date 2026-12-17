@@ -67,11 +67,11 @@ where
         return Ok(());
     }
 
-    let total_emitted = Arc::new(AtomicUsize::new(0));
+    // Lets the scanners stop early once enough results exist.
+    let found = AtomicUsize::new(0);
     let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<SearchResult>>(64);
 
     let cancelled = Arc::clone(params.cancelled);
-    let total_clone = Arc::clone(&total_emitted);
     let project_root = params.project_root.to_path_buf();
 
     let scan_handle = std::thread::Builder::new()
@@ -80,9 +80,7 @@ where
             candidates
                 .into_par_iter()
                 .for_each_init(Searcher::new, |grep, doc_address| {
-                    if cancelled.load(Ordering::Relaxed)
-                        || total_clone.load(Ordering::Relaxed) >= limit
-                    {
+                    if cancelled.load(Ordering::Relaxed) || found.load(Ordering::Relaxed) >= limit {
                         return;
                     }
 
@@ -120,19 +118,25 @@ where
                         let density = (results.len() as f32).log2().max(0.0) / 10.0;
                         results.iter_mut().for_each(|r| r.score += density);
                     }
-                    total_clone.fetch_add(results.len(), Ordering::Relaxed);
+                    found.fetch_add(results.len(), Ordering::Relaxed);
                     let _ = tx.send(results);
                 });
         })
         .expect("failed to spawn scan thread");
 
-    for batch in rx {
-        if params.cancelled.load(Ordering::Relaxed)
-            || total_emitted.load(Ordering::Relaxed) >= limit
-        {
+    // Counted here, not from `found`: that one runs ahead of delivery and
+    // would drop the very batches that reach the limit.
+    let mut sent = 0;
+    for mut batch in rx {
+        if params.cancelled.load(Ordering::Relaxed) {
             break;
         }
+        batch.truncate(limit - sent);
+        sent += batch.len();
         on_batch(batch);
+        if sent >= limit {
+            break;
+        }
     }
 
     let _ = scan_handle.join();
@@ -273,6 +277,16 @@ mod tests {
         project_root: &Path,
         query: &str,
     ) -> Vec<SearchResult> {
+        do_search_limit(reader, schema, project_root, query, usize::MAX)
+    }
+
+    fn do_search_limit(
+        reader: &IndexReader,
+        schema: &Schema,
+        project_root: &Path,
+        query: &str,
+        limit: usize,
+    ) -> Vec<SearchResult> {
         let cancelled = Arc::new(AtomicBool::new(false));
         let executor = Executor::single_thread();
         let mut results = Vec::new();
@@ -285,11 +299,35 @@ mod tests {
                 cancelled: &cancelled,
                 executor: &executor,
             },
-            usize::MAX,
+            limit,
             |b| results.extend(b),
         )
         .unwrap();
         results
+    }
+
+    #[test]
+    fn test_limit_delivers_exactly_limit_results() {
+        // One file with more hits than the limit.
+        let (reader, schema, dir) = setup_test_index(&[("big.rs", &"needle\n".repeat(50))]);
+        assert_eq!(
+            do_search_limit(&reader, &schema, dir.path(), "needle", 30).len(),
+            30
+        );
+
+        // Many files that only reach the limit together.
+        let files: Vec<(String, String)> = (0..40)
+            .map(|i| (format!("f{i}.rs"), "needle\n".repeat(5)))
+            .collect();
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        let (reader, schema, dir) = setup_test_index(&refs);
+        for (limit, want) in [(100, 100), (200, 200), (1000, 200)] {
+            let got = do_search_limit(&reader, &schema, dir.path(), "needle", limit).len();
+            assert_eq!(got, want, "limit {limit}");
+        }
     }
 
     #[test]
