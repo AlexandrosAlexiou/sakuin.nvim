@@ -264,15 +264,20 @@ pub fn batch_update_files(to_remove: &[PathBuf], to_reindex: &[PathBuf]) -> Resu
     let s = snapshot()?;
     let filter = crate::path_filter::PathFilter::new(&s.project_root, &s.config);
     let writer = s.writer.read();
+    let searcher = s.reader.searcher();
     let mut changed = false;
 
-    // Delete everything before the indexable check, so a file that became
-    // ignored, binary or too large is evicted instead of staying searchable.
+    // Delete everything indexed before the indexable check, so a file that
+    // became ignored, binary or too large is evicted instead of staying
+    // searchable. Paths the index never held are left alone: a build tool
+    // writing into an ignored folder would otherwise cause a commit per batch.
     for path in to_remove.iter().chain(to_reindex) {
         match index::rel_path(&s.project_root, path) {
             Ok(rel) => {
-                index::delete_by_path(&writer, &s.schema, &rel);
-                changed = true;
+                if index::indexed_mtime(&searcher, &s.schema, &rel).is_some() {
+                    index::delete_by_path(&writer, &s.schema, &rel);
+                    changed = true;
+                }
             }
             Err(e) => log::warn!("Watcher: {}", e),
         }
@@ -284,7 +289,10 @@ pub fn batch_update_files(to_remove: &[PathBuf], to_reindex: &[PathBuf]) -> Resu
             continue;
         }
         match index::index_file(&writer, &s.schema, &s.project_root, path) {
-            Ok(()) => log::debug!("Watcher: reindexed {:?}", path),
+            Ok(added) => {
+                changed |= added;
+                log::debug!("Watcher: reindexed {:?}", path);
+            }
             Err(e) => log::warn!("Watcher: failed to reindex {:?}: {}", path, e),
         }
     }

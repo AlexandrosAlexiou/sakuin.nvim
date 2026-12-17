@@ -657,6 +657,38 @@ fn test_watcher_respects_include_patterns() {
     sakuin::sakuin_shutdown();
 }
 
+/// A build tool writing into an ignored folder must not make the watcher
+/// commit the index several times a second.
+#[test]
+#[serial]
+fn test_watcher_does_not_commit_for_ignored_files() {
+    let (project, index) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let root = project.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("target")).unwrap();
+    fs::write(root.join("src/a.rs"), "fn a() {}\n").unwrap();
+    watch_project(&project, &index, None); // the default config ignores target/
+
+    // Every commit stamps the index metadata with a new number.
+    let commit_stamp = || {
+        let meta = fs::read_to_string(index.path().join("index/meta.json")).unwrap();
+        serde_json::from_str::<serde_json::Value>(&meta).unwrap()["opstamp"].as_u64()
+    };
+    let before = commit_stamp();
+
+    fs::write(root.join("target/out.o"), "ignored_build_output\n").unwrap();
+    // Nothing signals "the watcher looked and did nothing": wait out its debounce.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(commit_stamp(), before);
+
+    // The watcher was alive all along.
+    fs::write(root.join("src/b.rs"), "fn still_watching() {}\n").unwrap();
+    assert!(eventually(|| !sync_search("still_watching").is_empty()));
+    assert!(commit_stamp() > before);
+
+    sakuin::sakuin_shutdown();
+}
+
 fn git(root: &std::path::Path, args: &[&str]) {
     let out = std::process::Command::new("git")
         .args(args)

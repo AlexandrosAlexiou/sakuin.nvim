@@ -193,17 +193,18 @@ pub fn add_prepared_doc(
 }
 
 /// Caller must delete any existing document for this path before calling.
+/// Returns whether a document was added; binary content adds none.
 pub fn index_file(
     writer: &IndexWriter,
     schema: &Schema,
     project_root: &Path,
     file_path: &Path,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let metadata = fs::metadata(file_path)
         .map_err(|e| format!("Failed to read metadata for {:?}: {}", file_path, e))?;
     match prepare_doc(project_root, file_path, mtime_nanos(&metadata))? {
-        Some(doc) => add_prepared_doc(writer, schema, doc),
-        None => Ok(()),
+        Some(doc) => add_prepared_doc(writer, schema, doc).map(|()| true),
+        None => Ok(false),
     }
 }
 
