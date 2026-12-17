@@ -182,6 +182,10 @@ pub fn build_index() -> Result<u64, String> {
     let s = snapshot()?;
 
     let files = walker::walk_project(&s.project_root, &s.config);
+    // A cancelled walk stops early; clearing the index for it would wipe it.
+    if is_cancelled() {
+        return Ok(0);
+    }
     let total = files.len() as u64;
     progress().total.store(total, Ordering::SeqCst);
     emit_progress(total, 0, None);
@@ -210,6 +214,10 @@ pub fn update_index() -> Result<(u64, u64, u64), String> {
 
     let s = snapshot()?;
     let files_on_disk = walker::walk_project(&s.project_root, &s.config);
+    // A cancelled walk stops early; the files it never reached are not deleted.
+    if is_cancelled() {
+        return Ok((0, 0, 0));
+    }
 
     emit_progress(0, 0, Some("checking index…"));
     let indexed_mtimes = index::all_indexed_mtimes(&s.reader, &s.schema);

@@ -886,6 +886,27 @@ fn test_shutdown_during_async_build_is_quiet() {
     sakuin::sakuin_shutdown();
 }
 
+/// A sync cancelled mid-walk has seen only part of the tree. It must not treat
+/// the files it never reached as deleted.
+#[test]
+#[serial]
+fn test_shutdown_during_sync_keeps_index() {
+    let project = TempDir::new().unwrap();
+    for i in 0..500 {
+        fs::write(project.path().join(format!("f{i}.txt")), "x\n").unwrap();
+    }
+    init_and_build(&project);
+    sakuin::sakuin_shutdown();
+
+    init_only(&project);
+    sakuin::sakuin_update_index_async().into_result().unwrap();
+    sakuin::sakuin_shutdown();
+
+    init_only(&project);
+    assert_eq!(sakuin::internal::stats().unwrap().num_docs, 500);
+    sakuin::sakuin_shutdown();
+}
+
 #[test]
 #[serial]
 fn test_async_update_index() {
