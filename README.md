@@ -52,8 +52,8 @@ as you type.
 
 The idea is to pay the cost of reading the codebase once. Sakuin walks the
 project, writes every text file into a Tantivy index on disk, and answers
-queries from that index rather than scanning files on every keystroke. Search
-speed therefore does not depend on project size.
+queries from that index rather than scanning every file on each keystroke, so
+a normal search stays fast on big projects (see [Speed](#speed)).
 
 - **Instant queries at any scale** &mdash; the index is built once and queried
   from disk.
@@ -253,6 +253,10 @@ colou?r          color or colour
 fn \w+_test      "fn " then a name ending in _test
 ```
 
+The syntax is the one ripgrep uses (Rust's `regex`), so `\s`, `[a-z]`,
+`{2,5}`, `.*?`, `(?i)` and `\p{L}` all work. See the
+[full syntax](https://docs.rs/regex/latest/regex/#syntax).
+
 These characters have a special meaning: `. * + ? ( ) [ ] { } | ^ $ \`.
 To search for them as normal text, add `-- -F`, or put `\` in front:
 `arr\[0\]`.
@@ -294,9 +298,10 @@ Short options can be joined: `-Fw` is `-F -w`.
 
 ### Speed
 
-A search is fast when it has 3 or more normal characters in a row, like
-`handler` or `foo.*bar`. A search with none, like `\w+_\d+`, has to read every
-file, so it is slower on big projects.
+A search is fast when it has 2 or more normal characters in a row, like
+`handler`, `foo.*bar` or `qj`. The longer that run, the fewer files are read.
+A search with none, like `\w+_\d+`, or with only single characters, like `a`,
+has to read every file, so it is slower on big projects.
 
 <br>
 
