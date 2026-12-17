@@ -10,7 +10,7 @@ local M = {}
 
 --- Single source of truth for the version. Bump alongside `rust/Cargo.toml`.
 --- The release tag is `"v" .. M.version`.
-M.version = "1.2.0"
+M.version = "1.2.1"
 
 ---@return string
 local function plugin_root()
