@@ -24,9 +24,8 @@ local lib_ext = jit.os == "OSX" and ".dylib" or ".so"
 ---@return string
 function M.unversioned_name() return "libsakuin" .. lib_ext end
 
----@param version? string defaults to the current version
 ---@return string
-function M.versioned_name(version) return "libsakuin_" .. (version or M.version) .. lib_ext end
+function M.versioned_name() return "libsakuin_" .. M.version .. lib_ext end
 
 ---@return string
 function M.build_dir() return plugin_root() .. "/build" end
@@ -34,9 +33,8 @@ function M.build_dir() return plugin_root() .. "/build" end
 ---@return string
 function M.unversioned_path() return M.build_dir() .. "/" .. M.unversioned_name() end
 
----@param version? string
 ---@return string
-function M.versioned_path(version) return M.build_dir() .. "/" .. M.versioned_name(version) end
+function M.versioned_path() return M.build_dir() .. "/" .. M.versioned_name() end
 
 local function readable(path) return vim.fn.filereadable(path) == 1 end
 

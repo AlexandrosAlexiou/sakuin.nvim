@@ -90,7 +90,7 @@ local function init_engine_async(config, on_ready, quiet)
 		-- Loaded binary is stale (e.g. :Lazy update without restart). Can't hot-swap a
 		-- dlopen'd lib, so install the right version for next start and ask to restart.
 		if not require("sakuin.binary").is_current() then
-			require("sakuin.install").ensure_binary({}, function() end)
+			require("sakuin.install").ensure_binary()
 			vim.notify(
 				"[sakuin] native binary is out of date — restart Neovim to load the updated version",
 				vim.log.levels.WARN,
@@ -101,7 +101,7 @@ local function init_engine_async(config, on_ready, quiet)
 		return
 	end
 
-	require("sakuin.install").ensure_binary({}, function(ok)
+	require("sakuin.install").ensure_binary(function(ok)
 		if not ok then
 			on_ready(nil)
 			return

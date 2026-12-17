@@ -71,10 +71,9 @@ end
 
 --- Try the prebuilt download, fall back to building from source.
 ---@param run fun(cmd: string[], opts?: table): vim.SystemCompleted
----@param opts { version?: string }
 ---@return boolean ok
 ---@return string? err
-local function install_impl(run, opts)
+local function install_impl(run)
 	if jit.os == "Windows" then
 		return false, "Windows is not supported: Neovim does not export uv_async_send there (see the README)"
 	end
@@ -83,7 +82,7 @@ local function install_impl(run, opts)
 	if vim.fn.filereadable(download_script) == 0 then return false, "download script not found at " .. download_script end
 
 	vim.notify("Downloading prebuilt binary…", vim.log.levels.INFO, { title = "sakuin" })
-	local ok, err = dofile(download_script).download_impl(run, opts.version)
+	local ok, err = dofile(download_script).download_impl(run)
 	if ok then return true end
 
 	vim.notify(
@@ -94,10 +93,8 @@ local function install_impl(run, opts)
 	return build_impl(run)
 end
 
----@param opts? { version?: string }
 ---@param on_ready? fun(ok: boolean)
-function M.ensure_binary(opts, on_ready)
-	opts = opts or {}
+function M.ensure_binary(on_ready)
 	on_ready = on_ready or function() end
 
 	if M.has_binary() then
@@ -127,14 +124,12 @@ function M.ensure_binary(opts, on_ready)
 			for _, callback in ipairs(waiters) do
 				callback(ok)
 			end
-		end),
-		opts
+		end)
 	)
 end
 
 --- Blocking install for lazy's `build` step, so lazy waits and sees failures.
----@param opts? { version?: string }
-function M.build(opts)
+function M.build()
 	if require("sakuin.ffi").is_loaded() then
 		vim.schedule(
 			function() vim.notify("Restart Neovim to load the update.", vim.log.levels.WARN, { title = "sakuin" }) end
@@ -144,7 +139,7 @@ function M.build(opts)
 		binary.cleanup_stale()
 		return
 	end
-	local ok, err = proc.drive_sync(install_impl, opts or {})
+	local ok, err = proc.drive_sync(install_impl)
 	if not ok then error("[sakuin] native binary install failed: " .. (err or "unknown")) end
 	binary.cleanup_stale()
 end

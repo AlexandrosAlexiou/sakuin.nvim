@@ -195,10 +195,9 @@ end
 
 --- Download and verify the prebuilt binary.
 ---@param run fun(cmd: string[], opts?: table): vim.SystemCompleted
----@param version? string
 ---@return boolean ok
 ---@return string? err
-function M.download_impl(run, version)
+function M.download_impl(run)
 	local triple = M.detect_triple()
 	if not triple or not M.artifacts[triple] then return false, "Unsupported platform: " .. (triple or "unknown") end
 
@@ -208,7 +207,7 @@ function M.download_impl(run, version)
 	local sidecar = dest .. ".sha256"
 	vim.fn.mkdir(build_dir, "p")
 
-	local base = string.format("https://github.com/%s/releases/download/%s", M.repo, version or M.version)
+	local base = string.format("https://github.com/%s/releases/download/%s", M.repo, M.version)
 	local lib_url = base .. "/" .. M.artifacts[triple]
 
 	local ok, err = curl_result(run(curl_args(lib_url, dest_tmp)))
@@ -244,7 +243,7 @@ function M.download_impl(run, version)
 end
 
 if arg and arg[0] and arg[0]:match("download%.lua$") then
-	local ok, err = require("sakuin.proc").drive_sync(M.download_impl, arg[1])
+	local ok, err = require("sakuin.proc").drive_sync(M.download_impl)
 	if not ok then
 		io.stderr:write("[sakuin] Error: " .. (err or "unknown") .. "\n")
 		os.exit(1)
