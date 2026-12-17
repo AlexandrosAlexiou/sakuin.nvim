@@ -24,6 +24,8 @@ pub struct Query {
 pub enum Prefilter {
     All,
     Literal(String),
+    /// Two chars: no trigram of its own, but every match sits inside one.
+    Short(String),
     And(Vec<Prefilter>),
     Or(Vec<Prefilter>),
 }
@@ -276,10 +278,11 @@ fn case_variants_of_one_char(c: &ClassUnicode) -> Option<char> {
 }
 
 fn lit(s: String) -> Prefilter {
-    if s.chars().count() >= 3 {
-        Prefilter::Literal(s)
-    } else {
-        Prefilter::All
+    match s.chars().count() {
+        // One char is in nearly every file: looking it up costs more than it saves.
+        0 | 1 => Prefilter::All,
+        2 => Prefilter::Short(s),
+        _ => Prefilter::Literal(s),
     }
 }
 
@@ -291,6 +294,11 @@ fn and(parts: Vec<Prefilter>) -> Prefilter {
             Prefilter::And(inner) => out.extend(inner),
             p => out.push(p),
         }
+    }
+    // A short literal narrows less and costs more to look up than a trigram
+    // literal, so it only counts when nothing longer is required.
+    if out.iter().any(|p| !matches!(p, Prefilter::Short(_))) {
+        out.retain(|p| !matches!(p, Prefilter::Short(_)));
     }
     match out.len() {
         0 => Prefilter::All,
@@ -383,7 +391,14 @@ mod tests {
         assert_eq!(pf("foo|barx"), Or(vec![l("foo"), l("barx")]));
         assert_eq!(pf("foo|b"), All);
         assert_eq!(pf(r"\w+_\d+"), All);
-        assert_eq!(pf("ab"), All);
+        assert_eq!(pf("a"), All);
+        assert_eq!(pf("ab"), Short("ab".into()));
+        assert_eq!(pf("foo|ab"), Or(vec![l("foo"), Short("ab".into())]));
+        assert_eq!(
+            pf(r"ab\d+cd"),
+            And(vec![Short("ab".into()), Short("cd".into())])
+        );
+        assert_eq!(pf("foo.*ab"), l("foo"));
         assert_eq!(pf("(?i)hello"), l("hello"));
         assert_eq!(pf(r"\bfoo\b(bar)+"), And(vec![l("foo"), l("bar")]));
         assert_eq!(pf("ab(cd)"), l("abcd"));

@@ -9,7 +9,7 @@ use grep_searcher::Searcher;
 use rayon::prelude::*;
 use tantivy::collector::DocSetCollector;
 use tantivy::query::EnableScoring;
-use tantivy::query::{AllQuery, BooleanQuery, Occur, TermQuery};
+use tantivy::query::{AllQuery, BooleanQuery, Occur, RegexQuery, TermQuery};
 use tantivy::schema::{Field, IndexRecordOption, Schema, Value};
 use tantivy::{Executor, IndexReader, TantivyDocument, Term};
 
@@ -148,6 +148,7 @@ fn to_tantivy(p: &Prefilter, fields: &[Field]) -> Box<dyn tantivy::query::Query>
     };
     match p {
         Prefilter::All => Box::new(AllQuery),
+        Prefilter::Short(s) => short_literal(s, fields),
         Prefilter::And(ps) => all(Occur::Must, ps),
         Prefilter::Or(ps) => all(Occur::Should, ps),
         // Every trigram must appear, each in either the body or the path.
@@ -169,6 +170,31 @@ fn to_tantivy(p: &Prefilter, fields: &[Field]) -> Box<dyn tantivy::query::Query>
                 })
                 .collect(),
         )),
+    }
+}
+
+/// Docs with a trigram that contains the two chars of `s`. Every indexed term
+/// is exactly three chars, so `s` then one char, or one char then `s`, covers
+/// every place it can sit. The term dictionary answers that without a scan.
+/// shortcut: a text under three chars has no trigram, so a file whose whole
+/// content is `s` is not found; upgrade by indexing such a text as one short
+/// term (needs a reindex).
+fn short_literal(s: &str, fields: &[Field]) -> Box<dyn tantivy::query::Query> {
+    // The index folds ASCII case (see TrigramTokenizer).
+    let lit = regex_syntax::escape(&s.to_ascii_lowercase());
+    // `s` flag: the neighbouring char may be a newline.
+    let pattern = format!("(?s:{lit}.|.{lit})");
+    let per_field: Result<Vec<_>, _> = fields
+        .iter()
+        .map(|&f| {
+            RegexQuery::from_pattern(&pattern, f)
+                .map(|q| (Occur::Should, Box::new(q) as Box<dyn tantivy::query::Query>))
+        })
+        .collect();
+    match per_field {
+        Ok(qs) => Box::new(BooleanQuery::new(qs)),
+        // The prefilter must never lose a match.
+        Err(_) => Box::new(AllQuery),
     }
 }
 
@@ -433,6 +459,52 @@ mod tests {
                 .map(|r| r.path)
                 .collect();
             want.sort();
+            got.sort();
+            got.dedup();
+            assert_eq!(got, want, "query {q:?}");
+        }
+    }
+
+    /// A two-char query is narrowed by the index wherever the two chars sit,
+    /// instead of opening every file.
+    #[test]
+    fn test_two_char_query_uses_the_index() {
+        let files = [
+            ("mid.txt", "xx qj yy\n"),
+            ("line.txt", "first\nqj\nlast\n"), // a newline on both sides
+            ("eof.txt", "ends with qj"),       // the last two chars of the file
+            ("case.txt", "upper QJ here\n"),   // the index folds ASCII case
+            ("src/qj.rs", "name only\n"),      // in the path
+            ("uni.txt", "arrow →x here\n"),
+            ("sym.txt", "call f(); done\n"),
+            ("none.txt", "nothing to see\n"),
+        ];
+        let (reader, schema, dir) = setup_test_index(&files);
+        let fields = [FIELD_BODY, FIELD_PATH].map(|f| schema.get_field(f).unwrap());
+        let searcher = reader.searcher();
+        let candidates = |s: &str| {
+            let query = to_tantivy(&Prefilter::Short(s.into()), &fields);
+            searcher.search(&*query, &DocSetCollector).unwrap().len()
+        };
+        assert_eq!(candidates("qj"), 5);
+        assert_eq!(candidates("→x"), 1);
+        assert_eq!(candidates("()"), 1);
+        assert_eq!(candidates("zz"), 0);
+
+        for (q, want) in [
+            (
+                "qj",
+                vec!["case.txt", "eof.txt", "line.txt", "mid.txt", "src/qj.rs"],
+            ),
+            ("QJ", vec!["case.txt"]),
+            ("→x", vec!["uni.txt"]),
+            (r"\(\)", vec!["sym.txt"]),
+            (r"xx\s+qj|f\(", vec!["mid.txt", "sym.txt"]),
+        ] {
+            let mut got: Vec<_> = do_search(&reader, &schema, dir.path(), q)
+                .into_iter()
+                .map(|r| r.path)
+                .collect();
             got.sort();
             got.dedup();
             assert_eq!(got, want, "query {q:?}");
