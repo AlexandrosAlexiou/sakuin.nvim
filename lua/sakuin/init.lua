@@ -110,6 +110,7 @@ end
 
 --- Shut down the current engine and reinitialize for a new working directory.
 --- If the new cwd has an existing index, runs an incremental update + starts watcher.
+--- Otherwise the engine stops (user must :SakuinBuild there first).
 ---@param config table
 local function reinit_engine(config)
 	local ffi_mod = require("sakuin.ffi")
@@ -118,13 +119,19 @@ local function reinit_engine(config)
 	local root = vim.fn.getcwd()
 	local index_dir = require("sakuin.paths").index_dir(root)
 
+	-- Checked before reinit, which creates the index directory.
+	if vim.fn.isdirectory(index_dir) == 0 then
+		ffi_mod.shutdown()
+		return
+	end
+
 	local ok, reinit_err = ffi_mod.reinit(root, index_dir, build_rust_config(config))
 	if not ok then
 		vim.notify("[sakuin] Failed to reinitialize: " .. (reinit_err or "unknown error"), vim.log.levels.ERROR)
 		return
 	end
 
-	if vim.fn.isdirectory(index_dir) == 1 then run_startup_sync(ffi_mod, config) end
+	run_startup_sync(ffi_mod, config)
 end
 
 -- Skips if the project has no index yet (user must :SakuinBuild first).
