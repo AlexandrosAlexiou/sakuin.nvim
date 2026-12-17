@@ -1052,6 +1052,70 @@ fn test_watcher_follows_saves_and_directory_renames() {
     sakuin::sakuin_shutdown();
 }
 
+/// A save must not index what a build would skip.
+#[test]
+#[serial]
+fn test_watcher_respects_include_patterns() {
+    let (project, index) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let root = project.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("docs")).unwrap();
+    let config = r#"{"max_file_size":1048576,"ignore_patterns":[],"include_patterns":["src/**"],"respect_gitignore":false}"#;
+    watch_project(&project, &index, Some(config));
+
+    fs::write(root.join("docs/notes.md"), "outside_the_whitelist\n").unwrap();
+    fs::write(root.join("src/in.rs"), "inside_the_whitelist\n").unwrap();
+    // Events are handled in order, so once the second file is searchable the
+    // first one has been looked at too.
+    assert!(eventually(
+        || !sync_search("inside_the_whitelist").is_empty()
+    ));
+    assert!(sync_search("outside_the_whitelist").is_empty());
+
+    sakuin::sakuin_shutdown();
+}
+
+fn git(root: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "git {:?}: {}", args, stderr);
+}
+
+/// A checkout changes, adds and deletes files under a running watcher.
+#[test]
+#[serial]
+fn test_watcher_follows_branch_switch() {
+    let project = create_git_project_for_e2e();
+    let index = TempDir::new().unwrap();
+    let root = project.path();
+    git(root, &["checkout", "-q", "-b", "feature"]);
+    fs::write(root.join("src/lib.rs"), "pub fn replaced_function() {}\n").unwrap();
+    fs::write(root.join("src/extra.rs"), "pub fn feature_only_fn() {}\n").unwrap();
+    fs::remove_file(root.join("src/main.rs")).unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "feature"]);
+    git(root, &["checkout", "-q", "main"]);
+
+    watch_project(&project, &index, None);
+    assert!(!sync_search("original_function").is_empty());
+
+    git(root, &["checkout", "-q", "feature"]);
+    assert!(eventually(|| {
+        !sync_search("replaced_function").is_empty()
+            && !sync_search("feature_only_fn").is_empty()
+            && sync_search("original_function").is_empty()
+            && sync_search("println").is_empty()
+    }));
+    // lib.rs and extra.rs, each stored once.
+    assert_eq!(sakuin::internal::stats().unwrap().num_docs, 2);
+
+    sakuin::sakuin_shutdown();
+}
+
 // ============================================================================
 // sakuin_search_cancel
 // ============================================================================

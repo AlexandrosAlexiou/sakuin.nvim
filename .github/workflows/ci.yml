@@ -42,3 +42,29 @@ jobs:
       - name: cargo fmt
         if: matrix.check == 'fmt'
         run: cargo fmt --manifest-path rust/Cargo.toml -- --check
+
+  # Loads the built library through lua/sakuin/ffi.lua in a real Neovim: the
+  # only check that the Lua struct declarations still match the Rust ones.
+  smoke:
+    name: Neovim smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+
+      - name: Build the native library
+        run: scripts/build.sh lib
+
+      - name: Smoke test
+        run: nvim -l tests/smoke.lua
