@@ -54,7 +54,6 @@ ffi.cdef([[
   SakuinStatus sakuin_update_index_async(void);
 
   SakuinStatus sakuin_start_watcher(void);
-  void         sakuin_stop_watcher(void);
 
   void                    sakuin_register_async_notifier(void* handle_ptr, void* send_fn_ptr);
   SakuinSearchMessage*    sakuin_search_take_result(void);
@@ -99,12 +98,6 @@ local search_callbacks = {}
 local lua_indexing_callback = nil
 
 local async_handle = nil -- kept alive to prevent GC
-
----@return string
-local function resolve_lib_path()
-	local path = require("sakuin.binary").resolve()
-	return path
-end
 
 -- ffi.string segfaults on NULL (calls strlen).
 local function safe_str(p)
@@ -249,7 +242,7 @@ function M.load()
 	if lib and async_handle then return end
 
 	if not lib then
-		local lib_path = resolve_lib_path()
+		local lib_path = require("sakuin.binary").resolve()
 		if vim.fn.filereadable(lib_path) == 0 then
 			error(
 				"[sakuin] Native library not found at: "
@@ -309,10 +302,6 @@ end
 function M.start_watcher()
 	local err = status_to_err(get_lib().sakuin_start_watcher())
 	return err == nil, err
-end
-
-function M.stop_watcher()
-	if lib then lib.sakuin_stop_watcher() end
 end
 
 -- Callbacks fire on the main Neovim thread (via uv_async + vim.schedule).

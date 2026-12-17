@@ -16,12 +16,8 @@ use parking_lot::Mutex;
 
 use crate::types::SearchResult;
 
-pub struct IndexingEvent {
-    pub status: &'static str,
-    /// Files added, updated or removed by the job.
-    pub done: u64,
-    pub error: Option<String>,
-}
+/// Outcome of an index job: how many files it added, updated or removed.
+pub type IndexingEvent = Result<u64, String>;
 
 static INDEXING_EVENT: OnceLock<Mutex<Option<IndexingEvent>>> = OnceLock::new();
 

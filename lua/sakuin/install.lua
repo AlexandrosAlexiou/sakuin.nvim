@@ -2,12 +2,6 @@ local binary = require("sakuin.binary")
 
 local M = {}
 
----@return string
-local function plugin_root() return binary.plugin_root() end
-
----@return boolean
-function M.has_binary() return binary.is_current() end
-
 local proc = require("sakuin.proc")
 
 local install_in_progress = false
@@ -22,7 +16,7 @@ function M.is_installing() return install_in_progress end
 ---@return boolean ok
 ---@return string? err
 local function build_impl(run)
-	local root = plugin_root()
+	local root = binary.plugin_root()
 	local rust_dir = root .. "/rust"
 	if vim.fn.executable("cargo") == 0 then return false, "cargo not found in PATH" end
 
@@ -78,7 +72,7 @@ local function install_impl(run)
 		return false, "Windows is not supported: Neovim does not export uv_async_send there (see the README)"
 	end
 
-	local download_script = plugin_root() .. "/scripts/download.lua"
+	local download_script = binary.plugin_root() .. "/scripts/download.lua"
 	if vim.fn.filereadable(download_script) == 0 then return false, "download script not found at " .. download_script end
 
 	vim.notify("Downloading prebuilt binary…", vim.log.levels.INFO, { title = "sakuin" })
@@ -97,7 +91,7 @@ end
 function M.ensure_binary(on_ready)
 	on_ready = on_ready or function() end
 
-	if M.has_binary() then
+	if binary.is_current() then
 		-- Sweep leftovers from a prior interrupted download (orphan .tmp, old sidecars).
 		binary.cleanup_stale()
 		on_ready(true)
@@ -135,7 +129,7 @@ function M.build()
 			function() vim.notify("Restart Neovim to load the update.", vim.log.levels.WARN, { title = "sakuin" }) end
 		)
 	end
-	if M.has_binary() then
+	if binary.is_current() then
 		binary.cleanup_stale()
 		return
 	end

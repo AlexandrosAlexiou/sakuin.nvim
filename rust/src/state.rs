@@ -178,14 +178,3 @@ pub fn start_watcher() -> Result<(), String> {
     log::info!("File watcher started");
     Ok(())
 }
-
-pub fn stop_watcher() {
-    let handle = global_state()
-        .lock()
-        .as_ref()
-        .and_then(|s| s.watcher_handle.lock().take());
-    if let Some(handle) = handle {
-        handle.stop();
-        log::info!("File watcher stopped");
-    }
-}

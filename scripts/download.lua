@@ -33,23 +33,14 @@ M.artifacts = {
 	["aarch64-linux-android"] = "libsakuin-aarch64-linux-android.so",
 }
 
-local function file_exists(path)
-	local f = io.open(path, "r")
-	if f then
-		f:close()
-		return true
-	end
-	return false
-end
-
 ---@return "musl"|"gnu"
 local function detect_libc()
-	if file_exists("/etc/alpine-release") then return "musl" end
+	if vim.uv.fs_stat("/etc/alpine-release") then return "musl" end
 	for _, p in ipairs({
 		"/lib/ld-musl-x86_64.so.1",
 		"/lib/ld-musl-aarch64.so.1",
 	}) do
-		if file_exists(p) then return "musl" end
+		if vim.uv.fs_stat(p) then return "musl" end
 	end
 	-- ldd on musl prints "musl libc"; on glibc prints "GNU libc" / "GLIBC"
 	local handle = io.popen("ldd --version 2>&1")
@@ -63,33 +54,18 @@ end
 
 local function detect_android()
 	if os.getenv("ANDROID_ROOT") or os.getenv("ANDROID_DATA") then return true end
-	return file_exists("/system/build.prop")
+	return vim.uv.fs_stat("/system/build.prop") ~= nil
 end
 
----@return string|nil "x86_64" | "aarch64"
-local function detect_arch()
-	local handle = io.popen("uname -m 2>/dev/null")
-	if handle then
-		local out = handle:read("*l")
-		handle:close()
-		if out then
-			out = out:lower()
-			if out == "x86_64" or out == "amd64" then return "x86_64" end
-			if out == "arm64" or out == "aarch64" then return "aarch64" end
-		end
-	end
-	if jit and jit.arch then
-		if jit.arch == "x64" then return "x86_64" end
-		if jit.arch == "arm64" then return "aarch64" end
-	end
-	return nil
-end
+-- The library is loaded into this process, so LuaJIT's own architecture is
+-- the one that has to match.
+local archs = { x64 = "x86_64", arm64 = "aarch64" }
 
 ---@return string|nil triple e.g. "x86_64-unknown-linux-gnu"
 function M.detect_triple()
 	local uname = vim.uv.os_uname()
 	local sys = uname.sysname or ""
-	local arch = detect_arch()
+	local arch = archs[jit.arch]
 	if not arch then return nil end
 
 	if sys == "Darwin" then return arch .. "-apple-darwin" end

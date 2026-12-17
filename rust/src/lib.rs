@@ -59,20 +59,7 @@ mod ffi_exports {
     where
         F: FnOnce() -> Result<u64, String> + Send + 'static,
     {
-        indexing::track_thread(std::thread::spawn(move || {
-            bridge::push_indexing_event(match f() {
-                Ok(done) => bridge::IndexingEvent {
-                    status: "done",
-                    done,
-                    error: None,
-                },
-                Err(e) => bridge::IndexingEvent {
-                    status: "error",
-                    done: 0,
-                    error: Some(e),
-                },
-            });
-        }));
+        indexing::track_thread(std::thread::spawn(move || bridge::push_indexing_event(f())));
     }
 
     #[no_mangle]
@@ -110,11 +97,6 @@ mod ffi_exports {
     #[no_mangle]
     pub extern "C" fn sakuin_start_watcher() -> ffi::CStatus {
         ffi::ffi_try(state::start_watcher)
-    }
-
-    #[no_mangle]
-    pub extern "C" fn sakuin_stop_watcher() {
-        state::stop_watcher();
     }
 
     /// Register the libuv async handle (raw `uv_async_t*`) and the address of

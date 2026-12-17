@@ -216,14 +216,17 @@ impl CSearchMessage {
 
 impl CIndexingEvent {
     pub fn from_internal(ev: crate::bridge::IndexingEvent) -> Self {
-        let status = match ev.status {
-            "error" => CIndexingStatus::Error,
-            _ => CIndexingStatus::Done,
-        };
-        CIndexingEvent {
-            status,
-            done: ev.done,
-            error: ev.error.map_or(std::ptr::null(), |e| str_to_c(&e)),
+        match ev {
+            Ok(done) => CIndexingEvent {
+                status: CIndexingStatus::Done,
+                done,
+                error: std::ptr::null(),
+            },
+            Err(e) => CIndexingEvent {
+                status: CIndexingStatus::Error,
+                done: 0,
+                error: str_to_c(&e),
+            },
         }
     }
 }

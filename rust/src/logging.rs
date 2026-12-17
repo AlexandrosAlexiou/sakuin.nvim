@@ -13,7 +13,6 @@ use std::time::SystemTime;
 use parking_lot::Mutex;
 
 static LOG_FILE: Mutex<Option<File>> = Mutex::new(None);
-static LOG_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 
 struct SakuinLogger;
@@ -121,7 +120,6 @@ pub fn init(log_path: &str, level: log::LevelFilter) -> Result<(), String> {
     let file = open_log(&path).map_err(|e| format!("Failed to open log file {:?}: {}", path, e))?;
 
     *LOG_FILE.lock() = Some(file);
-    *LOG_PATH.lock() = Some(path);
 
     if !INITIALIZED.swap(true, Ordering::SeqCst) {
         log::set_logger(&LOGGER).map_err(|e| format!("Failed to set logger: {}", e))?;
@@ -152,13 +150,9 @@ pub fn parse_level(s: &str) -> Option<log::LevelFilter> {
 
 /// Clear the log file contents.
 pub fn clear() {
-    let guard = LOG_PATH.lock();
-    if let Some(ref path) = *guard {
-        if File::create(path).is_ok() {
-            if let Ok(new_file) = OpenOptions::new().create(true).append(true).open(path) {
-                *LOG_FILE.lock() = Some(new_file);
-            }
-        }
+    // Opened in append mode, so later writes land at the new end.
+    if let Some(file) = LOG_FILE.lock().as_ref() {
+        let _ = file.set_len(0);
     }
 }
 

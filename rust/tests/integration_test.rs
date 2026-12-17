@@ -568,23 +568,8 @@ fn test_async_update_index() {
 }
 
 // ============================================================================
-// sakuin_start_watcher / sakuin_stop_watcher
+// sakuin_start_watcher
 // ============================================================================
-
-#[test]
-#[serial]
-fn test_start_stop_watcher() {
-    let project = create_test_project();
-    init_and_build(&project);
-
-    sakuin::sakuin_start_watcher()
-        .into_result()
-        .expect("sakuin_start_watcher should succeed");
-
-    sakuin::sakuin_stop_watcher(); // should not crash
-
-    sakuin::sakuin_shutdown();
-}
 
 #[test]
 #[serial]
