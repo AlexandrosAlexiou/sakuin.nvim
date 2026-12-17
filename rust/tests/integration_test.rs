@@ -84,14 +84,17 @@ fn create_code_project() -> TempDir {
     dir
 }
 
-/// Test helper: init + build index on a project, returning the TempDir.
-/// Panics on failure.
+/// Test helper: init with the index inside the project. Panics on failure.
 fn init_only(project: &TempDir) {
-    let root = project.path();
-    let index_dir = root.join(".sakuin");
+    init_at(project.path(), &project.path().join(".sakuin"), None);
+}
+
+fn init_at(root: &std::path::Path, index_dir: &std::path::Path, config_json: Option<&str>) {
     let c_root = CString::new(root.to_str().unwrap()).unwrap();
     let c_idx = CString::new(index_dir.to_str().unwrap()).unwrap();
-    sakuin::sakuin_init(c_root.as_ptr(), c_idx.as_ptr(), std::ptr::null())
+    let c_cfg = config_json.map(|c| CString::new(c).unwrap());
+    let cfg_ptr = c_cfg.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+    sakuin::sakuin_init(c_root.as_ptr(), c_idx.as_ptr(), cfg_ptr)
         .into_result()
         .expect("sakuin_init should succeed");
 }
@@ -1003,6 +1006,51 @@ fn test_watcher_double_start() {
         !err.is_empty(),
         "double-start error message should not be empty"
     );
+
+    sakuin::sakuin_shutdown();
+}
+
+/// The watcher is asynchronous (OS event delivery, then a debounce), so poll.
+fn eventually(mut check: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while std::time::Instant::now() < deadline {
+        if check() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    false
+}
+
+/// Init + build + watch. The index lives outside the project, as it does under
+/// Neovim: inside, the watcher would react to its own index writes.
+fn watch_project(project: &TempDir, index: &TempDir, config_json: Option<&str>) {
+    init_at(project.path(), index.path(), config_json);
+    sakuin::internal::build_index().expect("build_index should succeed");
+    sakuin::sakuin_start_watcher()
+        .into_result()
+        .expect("sakuin_start_watcher should succeed");
+}
+
+#[test]
+#[serial]
+fn test_watcher_follows_saves_and_directory_renames() {
+    let (project, index) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let root = project.path();
+    fs::create_dir_all(root.join("src/old")).unwrap();
+    fs::write(root.join("src/old/a.rs"), "fn moved_with_its_dir() {}\n").unwrap();
+    watch_project(&project, &index, None);
+
+    fs::write(root.join("src/saved.rs"), "fn saved_while_watching() {}\n").unwrap();
+    assert!(eventually(
+        || !sync_search("saved_while_watching").is_empty()
+    ));
+
+    // A rename is one event for the directory and none for the files in it.
+    fs::rename(root.join("src/old"), root.join("src/new")).unwrap();
+    assert!(eventually(|| sync_search("moved_with_its_dir")
+        .iter()
+        .any(|r| r.path == "src/new/a.rs")));
 
     sakuin::sakuin_shutdown();
 }

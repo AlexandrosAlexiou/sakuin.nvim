@@ -9,7 +9,13 @@ use crate::types::SakuinConfig;
 /// Returns each indexable file with its mtime (see [`crate::index::mtime_nanos`]).
 /// Content-based binary detection happens later, on the bytes the indexer reads.
 pub fn walk_project(project_root: &Path, config: &SakuinConfig) -> Vec<(PathBuf, u64)> {
-    let mut builder = WalkBuilder::new(project_root);
+    walk_dir(project_root, project_root, config)
+}
+
+/// [`walk_project`] limited to `dir`, a directory inside the project. The
+/// project's rules still apply: globs stay relative to `project_root`.
+pub fn walk_dir(project_root: &Path, dir: &Path, config: &SakuinConfig) -> Vec<(PathBuf, u64)> {
+    let mut builder = WalkBuilder::new(dir);
 
     let use_git = config.respect_gitignore;
     builder
@@ -151,6 +157,23 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(names(dir.path(), &cfg), ["src/main.rs", "src/util.rs"]);
+    }
+
+    #[test]
+    fn walk_dir_keeps_project_relative_rules() {
+        let dir = fixture();
+        touch(dir.path(), "src/sub/deep.rs");
+        touch(dir.path(), "src/sub/dist/bundle.rs");
+        let cfg = SakuinConfig {
+            respect_gitignore: false,
+            ignore_patterns: vec!["dist".into()],
+            include_patterns: Some(vec!["src/**".into()]),
+            ..Default::default()
+        };
+        let found = walk_dir(dir.path(), &dir.path().join("src/sub"), &cfg);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].0.ends_with("src/sub/deep.rs"));
+        assert!(walk_dir(dir.path(), &dir.path().join("docs"), &cfg).is_empty());
     }
 
     #[test]

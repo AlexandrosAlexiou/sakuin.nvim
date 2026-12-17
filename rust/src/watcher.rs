@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use notify::event::ModifyKind;
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::git;
@@ -170,7 +171,16 @@ fn classify_event(
 
         match &event.kind {
             EventKind::Create(_) | EventKind::Modify(_) => {
-                reindex.insert(path.clone());
+                // A directory matters only when it appears (created, renamed
+                // or moved in): one event for the directory, none for the
+                // files in it. Its other events carry nothing to index.
+                let appeared = matches!(
+                    event.kind,
+                    EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_))
+                );
+                if appeared || !path.is_dir() {
+                    reindex.insert(path.clone());
+                }
             }
             EventKind::Remove(_) => {
                 remove.insert(path.clone());
@@ -229,15 +239,32 @@ fn handle_file_events(
     paths_to_remove: std::collections::HashSet<PathBuf>,
 ) {
     paths_to_reindex.extend(paths_to_remove);
-    let mut to_reindex = Vec::new();
+    let mut to_reindex = std::collections::HashSet::new();
     let mut to_remove = Vec::new();
+    let mut dirs = Vec::new();
     for p in paths_to_reindex {
-        if p.is_file() {
-            to_reindex.push(p);
-        } else {
-            to_remove.push(p);
+        // Links are not followed, as in walk_project.
+        match std::fs::symlink_metadata(&p) {
+            Ok(md) if md.is_dir() => dirs.push(p),
+            Ok(md) if md.is_file() => {
+                to_reindex.insert(p);
+            }
+            _ => to_remove.push(p),
         }
     }
+
+    // shortcut: documents of a directory renamed away stay until the next
+    // sync (search skips files that no longer exist). Delete by path prefix
+    // here if stats must be exact.
+    if !dirs.is_empty() {
+        if let Ok(s) = crate::state::snapshot() {
+            for dir in &dirs {
+                let files = crate::walker::walk_dir(&s.project_root, dir, &s.config);
+                to_reindex.extend(files.into_iter().map(|(p, _)| p));
+            }
+        }
+    }
+    let to_reindex: Vec<PathBuf> = to_reindex.into_iter().collect();
 
     if !to_remove.is_empty() || !to_reindex.is_empty() {
         log::info!(
