@@ -166,9 +166,10 @@ pub fn start_watcher() -> Result<(), String> {
     let guard = global_state().lock();
     let state = guard.as_ref().ok_or("sakuin not initialized")?;
 
+    // Every finished sync asks for the watcher; it is usually running already.
     let mut watcher_guard = state.watcher_handle.lock();
     if watcher_guard.is_some() {
-        return Err("Watcher already running".into());
+        return Ok(());
     }
 
     let handle = watcher::start_watching(&state.project_root)?;

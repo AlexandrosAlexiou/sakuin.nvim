@@ -999,13 +999,10 @@ fn test_watcher_double_start() {
         .into_result()
         .expect("first sakuin_start_watcher should succeed");
 
-    let err = sakuin::sakuin_start_watcher()
+    // Every finished sync asks for the watcher, so asking twice is not an error.
+    sakuin::sakuin_start_watcher()
         .into_result()
-        .expect_err("second sakuin_start_watcher should fail");
-    assert!(
-        !err.is_empty(),
-        "double-start error message should not be empty"
-    );
+        .expect("second sakuin_start_watcher should be a no-op");
 
     sakuin::sakuin_shutdown();
 }

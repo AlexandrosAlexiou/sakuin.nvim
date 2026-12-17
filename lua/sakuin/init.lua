@@ -8,7 +8,17 @@ local M = {}
 M.init_error = nil
 
 local function start_watcher_if_enabled(ffi_mod, config)
-	if config.watch then vim.schedule(function() ffi_mod.start_watcher() end) end
+	if not config.watch then return end
+	vim.schedule(function()
+		if not ffi_mod.is_loaded() then return end -- shut down in the meantime
+		local ok, err = ffi_mod.start_watcher()
+		if not ok then
+			vim.notify(
+				"[sakuin] File watcher did not start, so the index will not follow edits: " .. (err or "unknown error"),
+				vim.log.levels.WARN
+			)
+		end
+	end)
 end
 
 ---@param config table
