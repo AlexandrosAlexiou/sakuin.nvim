@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use ignore::overrides::{Override, OverrideBuilder};
+use ignore::Match;
 
 use crate::binary_detect::binary_by_extension;
 use crate::types::SakuinConfig;
@@ -20,8 +21,9 @@ pub struct PathFilter {
     has_whitelist: bool,
     ignore_patterns: Gitignore,
     repo: Option<git2::Repository>,
-    fallback_gitignore: Option<Gitignore>,
-    respect_gitignore: bool,
+    /// Root-level ignore files: `.ignore`, plus `.gitignore` when there is no
+    /// repository for git2 to answer from. Empty when gitignore is not respected.
+    root_ignores: Gitignore,
     max_file_size: u64,
     include_extensions: Option<Vec<String>>,
 }
@@ -41,18 +43,23 @@ impl PathFilter {
         }
         let ignore_patterns = gib.build().unwrap_or_else(|_| Gitignore::empty());
 
-        let (repo, fallback_gitignore) = if config.respect_gitignore {
-            match git2::Repository::open(project_root) {
-                Ok(r) => (Some(r), None),
-                Err(_) => {
-                    let gi_path = project_root.join(".gitignore");
-                    let fb = gi_path.is_file().then(|| Gitignore::new(&gi_path).0);
-                    (None, fb)
-                }
+        let repo = config
+            .respect_gitignore
+            .then(|| git2::Repository::open(project_root).ok())
+            .flatten();
+
+        // shortcut: only root-level ignore files are read here; nested ones
+        // take effect on the next sync. Read them per directory if that gap
+        // shows up.
+        let mut rib = GitignoreBuilder::new(project_root);
+        if config.respect_gitignore {
+            if repo.is_none() {
+                let _ = rib.add(project_root.join(".gitignore"));
             }
-        } else {
-            (None, None)
-        };
+            // Added last: .ignore outranks .gitignore, as in the walker.
+            let _ = rib.add(project_root.join(".ignore"));
+        }
+        let root_ignores = rib.build().unwrap_or_else(|_| Gitignore::empty());
 
         Self {
             project_root: project_root.to_path_buf(),
@@ -60,8 +67,7 @@ impl PathFilter {
             has_whitelist: !includes.is_empty(),
             ignore_patterns,
             repo,
-            fallback_gitignore,
-            respect_gitignore: config.respect_gitignore,
+            root_ignores,
             max_file_size: config.max_file_size,
             include_extensions: config.include_extensions.clone(),
         }
@@ -82,7 +88,8 @@ impl PathFilter {
             }
         }
 
-        if self.has_whitelist && self.include_overrides.matched(rel, false).is_none() {
+        // A file matching no whitelist glob comes back as Ignore, not None.
+        if self.has_whitelist && self.include_overrides.matched(rel, false).is_ignore() {
             return false;
         }
 
@@ -94,13 +101,13 @@ impl PathFilter {
             return false;
         }
 
-        if self.respect_gitignore {
-            if let Some(repo) = &self.repo {
-                if repo.is_path_ignored(rel).unwrap_or(false) {
-                    return false;
-                }
-            } else if let Some(gi) = &self.fallback_gitignore {
-                if gi.matched_path_or_any_parents(rel, false).is_ignore() {
+        match self.root_ignores.matched_path_or_any_parents(rel, false) {
+            Match::Ignore(_) => return false,
+            // A `!pattern` in .ignore re-includes what .gitignore excludes.
+            Match::Whitelist(_) => {}
+            Match::None => {
+                let ignored = |repo: &git2::Repository| repo.is_path_ignored(rel).unwrap_or(false);
+                if self.repo.as_ref().is_some_and(ignored) {
                     return false;
                 }
             }
@@ -172,6 +179,65 @@ mod tests {
         );
         assert!(filter.is_indexable(&r.join("src/main.rs")));
         assert!(!filter.is_indexable(&r.join("target/out.html")));
+    }
+
+    /// The build (walk_project) and the watcher (PathFilter) must pick the
+    /// same files, or a save makes a file appear that the next sync removes.
+    fn assert_agrees_with_walker(root: &Path, config: &SakuinConfig, want: &[&str]) {
+        const FILES: [&str; 6] = [
+            "src/main.rs",
+            "docs/readme.md",
+            "generated/a.rs",
+            "out/b.rs",
+            "debug.log",
+            "keep.log",
+        ];
+        for f in FILES {
+            write(root, f, b"x");
+        }
+        let mut walked: Vec<String> = crate::walker::walk_project(root, config)
+            .iter()
+            .map(|(p, _)| crate::index::rel_path(root, p).unwrap())
+            .collect();
+        walked.sort();
+        let filter = PathFilter::new(root, config);
+        let mut kept: Vec<&str> = FILES
+            .into_iter()
+            .filter(|f| filter.is_indexable(&root.join(f)))
+            .collect();
+        kept.sort();
+        assert_eq!(walked, want, "walker");
+        assert_eq!(kept, want, "path filter");
+    }
+
+    #[test]
+    fn agrees_with_walker_on_ignore_files() {
+        let config = SakuinConfig {
+            ignore_patterns: vec!["docs".into()],
+            ..Default::default()
+        };
+        for git in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let r = dir.path();
+            if git {
+                git2::Repository::init(r).unwrap();
+            }
+            write(r, ".gitignore", b"out/\n*.log\n");
+            write(r, ".ignore", b"generated/\n!keep.log\n");
+            assert_agrees_with_walker(r, &config, &["keep.log", "src/main.rs"]);
+        }
+    }
+
+    #[test]
+    fn agrees_with_walker_on_include_patterns() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = SakuinConfig {
+            ignore_patterns: vec![],
+            include_patterns: Some(vec!["src/**".into()]),
+            respect_gitignore: false,
+            ..Default::default()
+        };
+        assert_agrees_with_walker(dir.path(), &config, &["src/main.rs"]);
     }
 
     #[test]

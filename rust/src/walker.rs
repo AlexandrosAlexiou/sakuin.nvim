@@ -24,6 +24,8 @@ pub fn walk_dir(project_root: &Path, dir: &Path, config: &SakuinConfig) -> Vec<(
         .git_global(use_git)
         .git_exclude(use_git)
         .ignore(use_git)
+        // .gitignore counts outside a git repository too, as in PathFilter.
+        .require_git(false)
         .threads(crate::indexing::io_parallelism());
 
     let include_patterns = config.include_patterns.as_deref().unwrap_or(&[]);
