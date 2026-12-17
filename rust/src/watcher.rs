@@ -206,9 +206,14 @@ fn handle_git_operation(project_root: &Path, last_head_oid: &mut Option<String>)
 
     *last_head_oid = git::current_head_oid(project_root);
 
+    let changes = changes.map(|mut changes| {
+        crate::indexing::drop_already_synced(&mut changes.modified, &mut changes.deleted);
+        changes
+    });
+
     match changes {
         Ok(changes) if changes.modified.is_empty() && changes.deleted.is_empty() => {
-            log::debug!("Git operation produced no indexable changes");
+            log::debug!("Git operation: nothing left to index");
         }
         Ok(changes) => {
             log::info!(

@@ -1,10 +1,12 @@
 use std::fs;
 use std::path::Path;
 
+use tantivy::collector::DocSetCollector;
 use tantivy::directory::MmapDirectory;
+use tantivy::query::TermQuery;
 use tantivy::schema::*;
 use tantivy::tokenizer::TextAnalyzer;
-use tantivy::{doc, Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument};
+use tantivy::{doc, Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, TantivyDocument};
 
 use crate::binary_detect::{binary_by_extension, looks_binary};
 use crate::tokenizer::{TrigramTokenizer, TRIGRAM_TOKENIZER_NAME};
@@ -211,6 +213,17 @@ pub fn delete_by_path(writer: &IndexWriter, schema: &Schema, relative_path: &str
     writer.delete_term(term);
 }
 
+/// The mtime stored for one path, or `None` if the path is not indexed.
+pub fn indexed_mtime(searcher: &Searcher, schema: &Schema, relative_path: &str) -> Option<u64> {
+    let path_exact_field = schema.get_field(FIELD_PATH_EXACT).unwrap();
+    let modified_field = schema.get_field(FIELD_MODIFIED).unwrap();
+    let term = tantivy::Term::from_field_text(path_exact_field, relative_path);
+    let query = TermQuery::new(term, IndexRecordOption::Basic);
+    let address = searcher.search(&query, &DocSetCollector).ok()?;
+    let doc: TantivyDocument = searcher.doc(address.into_iter().next()?).ok()?;
+    doc.get_first(modified_field)?.as_u64()
+}
+
 pub fn all_indexed_mtimes(
     reader: &IndexReader,
     schema: &Schema,
@@ -291,6 +304,26 @@ mod tests {
         assert!(prepare_doc(r, &r.join("odd.rs"), 0).unwrap().is_some());
         let doc = prepare_doc(r, &r.join("latin1.xyz"), 7).unwrap().unwrap();
         assert_eq!((doc.body.as_str(), doc.modified), ("caf\u{fffd}", 7));
+    }
+
+    #[test]
+    fn indexed_mtime_finds_one_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, index_dir) = (dir.path().join("project"), dir.path().join("index"));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let file = root.join("src/a.rs");
+        std::fs::write(&file, "fn a() {}").unwrap();
+
+        let index = open_or_create_index(&index_dir).unwrap();
+        let schema = index.schema();
+        let mut writer = create_writer(&index).unwrap();
+        index_file(&writer, &schema, &root, &file).unwrap();
+        writer.commit().unwrap();
+        let searcher = create_reader(&index).unwrap().searcher();
+
+        let on_disk = mtime_nanos(&std::fs::metadata(&file).unwrap());
+        assert_eq!(indexed_mtime(&searcher, &schema, "src/a.rs"), Some(on_disk));
+        assert_eq!(indexed_mtime(&searcher, &schema, "src/a"), None);
     }
 
     #[test]

@@ -236,6 +236,27 @@ pub fn update_index() -> Result<(u64, u64, u64), String> {
     Ok((added, updated, removed))
 }
 
+/// Narrows a git diff to what the index still has wrong. On a branch switch
+/// the file events usually arrive first and index the same files, so most of
+/// the diff is already up to date by the time the HEAD change is seen.
+pub(crate) fn drop_already_synced(modified: &mut Vec<PathBuf>, deleted: &mut Vec<PathBuf>) {
+    let Ok(s) = snapshot() else {
+        return;
+    };
+    let searcher = s.reader.searcher();
+    let stored = |path: &PathBuf| {
+        let rel = index::rel_path(&s.project_root, path).ok()?;
+        index::indexed_mtime(&searcher, &s.schema, &rel)
+    };
+    modified.retain(|path| {
+        let on_disk = std::fs::metadata(path)
+            .ok()
+            .map(|md| index::mtime_nanos(&md));
+        on_disk.is_none() || on_disk != stored(path)
+    });
+    deleted.retain(|path| stored(path).is_some());
+}
+
 pub fn batch_update_files(to_remove: &[PathBuf], to_reindex: &[PathBuf]) -> Result<(), String> {
     let _job = INDEX_JOB.lock();
     // Snapshot, not the global lock: a branch switch can touch thousands of
